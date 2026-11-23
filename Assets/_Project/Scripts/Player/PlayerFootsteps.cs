@@ -1,9 +1,5 @@
 using UnityEngine;
 
-/// <summary>
-/// Шаги и приземление. Такт берётся у камеры, удар о землю — у контроллера.
-/// Клип выбирается по полу под ногами, чтобы следующее покрытие не требовало нового скрипта.
-/// </summary>
 [RequireComponent(typeof(PlayerController))]
 [RequireComponent(typeof(PlayerHeadBob))]
 public class PlayerFootsteps : MonoBehaviour
@@ -65,7 +61,7 @@ public class PlayerFootsteps : MonoBehaviour
         if (_wasGrounded && !grounded)
             _airStartY = _lastY;
 
-        // Вверх ступень забирается за один кадр. Вниз капсула срывается и касается пола уже в OnLanded.
+        // Вверх ступенька за один кадр. Вниз это уже приземление, не второй шаг.
         if (grounded && rise >= 0.1f && rise <= 0.45f)
             PlayStair();
 

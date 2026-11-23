@@ -6,12 +6,16 @@ using UnityEngine;
 public static class PlayerModelSetup
 {
     const string ModelPath = "Assets/_Project/Models/casual-male-3d-character-t-pose/source/model.fbx";
-    const string IdlePath = "Assets/_Project/Animations/Player/Idle.fbx";
-    const string WalkPath = "Assets/_Project/Animations/Player/Walking.fbx";
-    const string RunPath = "Assets/_Project/Animations/Player/Running.fbx";
-    const string CrouchPath = "Assets/_Project/Animations/Player/Crouched Walking.fbx";
-    const string JumpPath = "Assets/_Project/Animations/Player/Jumping.fbx";
-    const string FallPath = "Assets/_Project/Animations/Player/Falling Idle.fbx";
+    const string IdlePath = "Assets/_Project/Animations/Player/Idle/Idle.fbx";
+    const string WalkPath = "Assets/_Project/Animations/Player/Walk/Walking.fbx";
+    const string WalkBackPath = "Assets/_Project/Animations/Player/Walk/Walk Backwards.fbx";
+    const string RunPath = "Assets/_Project/Animations/Player/Run/Running.fbx";
+    const string CrouchIdlePath = "Assets/_Project/Animations/Player/Crouch/Crouch Idle.fbx";
+    const string CrouchPath = "Assets/_Project/Animations/Player/Crouch/Crouch Walk.fbx";
+    const string JumpPath = "Assets/_Project/Animations/Player/Jump/Jump Start.fbx";
+    const string JumpAirPath = "Assets/_Project/Animations/Player/Jump/Jump Air.fbx";
+    const string JumpLandPath = "Assets/_Project/Animations/Player/Jump/Jump Land.fbx";
+    const string FallPath = "Assets/_Project/Animations/Player/Idle/Falling Idle.fbx";
     const string ControllerPath = "Assets/_Project/Animations/Player/Player.controller";
 
     public static string ClipMotion()
@@ -310,17 +314,17 @@ public static class PlayerModelSetup
         EnsureParameter(controller, "Grounded", AnimatorControllerParameterType.Bool);
 
         var jump = machine.AddState("Jump");
-        jump.motion = FindClip(JumpPath, "Jump");
+        jump.motion = FirstClip(JumpPath);
         jump.speed = 1.7f;
 
         var fall = machine.AddState("Fall");
-        fall.motion = FindClip(JumpPath, "Fall");
+        fall.motion = FirstClip(JumpAirPath);
 
         var fallingIdle = machine.AddState("Falling Idle");
-        fallingIdle.motion = FindClip(FallPath, "Falling Idle");
+        fallingIdle.motion = FirstClip(FallPath);
 
         var land = machine.AddState("Land");
-        land.motion = FindClip(JumpPath, "Land");
+        land.motion = FirstClip(JumpLandPath);
 
         AddTrigger(locomotion, jump, "Jump", 0.06f);
         AddBool(locomotion, fallingIdle, "Fall", true, 0.12f, false, 0f);
@@ -361,6 +365,13 @@ public static class PlayerModelSetup
 
     static void ConfigureAir(Avatar avatar)
     {
+        // Прыжок уже тремя файлами. Старую нарезку одного Jumping.fbx не повторяем.
+        if (AssetImporter.GetAtPath(JumpPath) != null
+            && AssetImporter.GetAtPath(JumpAirPath) != null
+            && AssetImporter.GetAtPath(JumpLandPath) != null
+            && AssetImporter.GetAtPath(FallPath) != null)
+            return;
+
         AssetDatabase.ImportAsset(JumpPath, ImportAssetOptions.ForceUpdate);
         AssetDatabase.ImportAsset(FallPath, ImportAssetOptions.ForceUpdate);
 
@@ -427,7 +438,7 @@ public static class PlayerModelSetup
         source.loopTime = loop;
         source.loopPose = loop;
         source.lockRootRotation = true;
-        // Дуга прыжка остаётся в root motion и не двигает скелет: камера сидит на глазах.
+        // Дуга прыжка в root motion. Если её запечь в кости, камера на глазах улетит вверх.
         source.lockRootHeightY = false;
         source.lockRootPositionXZ = true;
         source.keepOriginalPositionY = false;
@@ -586,7 +597,7 @@ public static class PlayerModelSetup
         for (int i = transitions.Length - 1; i >= 0; i--)
             jump.RemoveTransition(transitions[i]);
 
-        jump.motion = FindClip(JumpPath, "Arc");
+        jump.motion = FirstClip(JumpPath);
         jump.speed = 1f;
         jump.speedParameter = "AirRate";
         jump.speedParameterActive = true;
@@ -598,6 +609,10 @@ public static class PlayerModelSetup
 
     static void GroundAirClips()
     {
+        // Ещё раз нарезать Jump Start нельзя, отрыв уже отдельный клип.
+        if (AssetImporter.GetAtPath(JumpPath) != null && AssetImporter.GetAtPath(FallPath) != null)
+            return;
+
         var jumpImporter = (ModelImporter)AssetImporter.GetAtPath(JumpPath);
         var clips = jumpImporter.clipAnimations;
         bool hasArc = false;
@@ -639,7 +654,7 @@ public static class PlayerModelSetup
     public static string AddWalkBack()
     {
         var avatar = FindAvatar();
-        const string path = "Assets/_Project/Animations/Player/Walk/Walk Backwards.fbx";
+        const string path = WalkBackPath;
         ConfigureJumpClip(path, "Walk Backwards", true, avatar, 820003003003003003L);
         var clip = FirstClip(path);
         var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
@@ -744,8 +759,8 @@ public static class PlayerModelSetup
     public static string ReplaceCrouch()
     {
         var avatar = FindAvatar();
-        const string idlePath = "Assets/_Project/Animations/Player/Crouch/Crouch Idle.fbx";
-        const string walkPath = "Assets/_Project/Animations/Player/Crouch/Crouch Walk.fbx";
+        const string idlePath = CrouchIdlePath;
+        const string walkPath = CrouchPath;
         ConfigureJumpClip(idlePath, "Crouch Idle", true, avatar, 820001001001001001L);
         ConfigureJumpClip(walkPath, "Crouch Walk", true, avatar, 820002002002002002L);
 
