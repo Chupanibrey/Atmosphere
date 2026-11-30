@@ -1,0 +1,12 @@
+﻿# Кэши и сборки Unity. Их не читаю: они огромные и собираются заново.
+Library/
+Temp/
+Obj/
+Build/
+Builds/
+Logs/
+UserSettings/
+MemoryCaptures/
+Recordings/
+
+# .meta не прячу. В них guid, без которых не связать скрипт, префаб и материал.

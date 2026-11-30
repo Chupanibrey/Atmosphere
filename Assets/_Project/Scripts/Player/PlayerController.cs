@@ -121,6 +121,7 @@ public class PlayerController : MonoBehaviour
     bool _isSprinting;
     Ladder _nearbyLadder;
     Ladder _activeLadder;
+    Ladder _suppressLadder;
     Vector3 _cameraRestLocalPos;
     float _cameraHeightY;
     float _landingImpactSpeed;
@@ -330,23 +331,38 @@ public class PlayerController : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
-        if (other.TryGetComponent(out Ladder ladder))
+        Ladder ladder = ResolveLadder(other);
+        if (ladder != null)
             _nearbyLadder = ladder;
     }
 
     void OnTriggerStay(Collider other)
     {
-        if (other.TryGetComponent(out Ladder ladder))
+        Ladder ladder = ResolveLadder(other);
+        if (ladder != null)
             _nearbyLadder = ladder;
     }
 
     void OnTriggerExit(Collider other)
     {
-        if (_nearbyLadder != null && other.TryGetComponent(out Ladder ladder) && ladder == _nearbyLadder)
+        Ladder ladder = ResolveLadder(other);
+        if (ladder == null)
+            return;
+
+        if (_nearbyLadder == ladder)
             _nearbyLadder = null;
 
-        if (_activeLadder != null && other.TryGetComponent(out Ladder active) && active == _activeLadder)
+        if (_suppressLadder == ladder)
+            _suppressLadder = null;
+
+        // Пока лезем, выход из зоны отпускает. После прыжка лестницу уже отпустили, скорость не трогаем.
+        if (_activeLadder == ladder)
             ExitLadder();
+    }
+
+    static Ladder ResolveLadder(Collider other)
+    {
+        return other != null ? other.GetComponentInParent<Ladder>() : null;
     }
 
     void BindAbilities()
@@ -546,26 +562,46 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
+        Vector3 up = _activeLadder.ClimbUp;
+        Vector3 right = _activeLadder.ClimbRight;
         if (_jumpAction != null && _jumpAction.WasPressedThisFrame())
         {
-            ExitLadder();
-            PerformJump();
+            LeaveLadder(-_activeLadder.AttachDirection, true);
             return;
         }
 
-        Vector3 up = _activeLadder.ClimbUp;
-        Vector3 right = _activeLadder.ClimbRight;
-        Vector3 climbVelocity = up * moveInput.y * climb.speed + right * moveInput.x * climb.strafeSpeed;
+        if (moveInput.y > 0.2f && NearLadderTop())
+        {
+            if (_activeLadder.TryGetRail(transform.position, Vector3.zero, out LadderRail rail))
+                MountLadderTop(rail);
+            return;
+        }
 
+        // Свободный ход: вверх и вбок, без притягивания к оси.
+        Vector3 climbVelocity = up * moveInput.y * climb.speed + right * moveInput.x * climb.strafeSpeed;
         _horizontalVelocity = Vector3.ProjectOnPlane(climbVelocity, Vector3.up);
         _velocity = climbVelocity;
         _controller.Move(_velocity * dt);
         _grounded = false;
     }
 
+    bool NearLadderTop()
+    {
+        if (_activeLadder == null || !_activeLadder.TryGetRail(transform.position, Vector3.zero, out LadderRail rail))
+            return false;
+
+        Vector3 span = rail.top - rail.bottom;
+        float length = span.magnitude;
+        if (length < 0.05f)
+            return false;
+
+        float along = Vector3.Dot(transform.position - rail.bottom, span / length);
+        return along >= length - _controller.height * 0.45f;
+    }
+
     void TryAttachToLadder(Vector2 moveInput)
     {
-        if (_nearbyLadder == null || moveInput.sqrMagnitude < 0.01f)
+        if (_nearbyLadder == null || _suppressLadder == _nearbyLadder || moveInput.sqrMagnitude < 0.01f)
             return;
 
         Vector3 wishDir = GetWorldMoveDirection(moveInput);
@@ -576,19 +612,72 @@ public class PlayerController : MonoBehaviour
             return;
 
         _activeLadder = _nearbyLadder;
+        _suppressLadder = null;
         _state = MoveState.Climbing;
         _wantCrouch = false;
         _isCrouching = false;
+        _jumpBufferTimer = 0f;
         _velocity = Vector3.zero;
         _horizontalVelocity = Vector3.zero;
         _targetHeight = crouch.standingHeight;
+    }
+
+    void MountLadderTop(LadderRail rail)
+    {
+        Vector3 span = rail.top - rail.bottom;
+        Vector3 up = span.sqrMagnitude > 0.0001f ? span.normalized : Vector3.up;
+        Vector3 inward = Vector3.ProjectOnPlane(-rail.outward, Vector3.up);
+        if (inward.sqrMagnitude < 0.0001f)
+            inward = -rail.outward;
+        inward.Normalize();
+
+        float inset = Mathf.Clamp(rail.thickness * 0.5f, 0.05f, Mathf.Max(0.05f, rail.thickness - 0.05f));
+        Vector3 feet = rail.top + inward * inset + up * (_controller.skinWidth + 0.04f);
+        Vector3 probe = feet + up * (_controller.height + 0.3f);
+        if (Physics.Raycast(probe, -up, out RaycastHit hit, _controller.height + 1.4f, jump.groundMask, QueryTriggerInteraction.Ignore))
+        {
+            if (Vector3.Dot(hit.point - rail.top, up) > -0.35f)
+                feet = hit.point + up * (_controller.skinWidth + 0.03f);
+        }
+
+        _suppressLadder = _activeLadder;
+        _controller.enabled = false;
+        transform.position = feet;
+        _controller.enabled = true;
+        ExitLadder();
+        _velocity = Vector3.zero;
+        _horizontalVelocity = Vector3.zero;
+        _grounded = true;
+    }
+
+    void LeaveLadder(Vector3 outward, bool jump)
+    {
+        _suppressLadder = _activeLadder;
+        _velocity = Vector3.zero;
+        _horizontalVelocity = Vector3.zero;
+        ExitLadder();
+        if (!jump)
+            return;
+
+        PerformJump();
+        Vector3 away = Vector3.ProjectOnPlane(outward, Vector3.up);
+        if (away.sqrMagnitude > 0.0001f)
+        {
+            away.Normalize();
+            _velocity += away * 1.4f;
+            _horizontalVelocity = new Vector3(_velocity.x, 0f, _velocity.z);
+        }
     }
 
     void ExitLadder()
     {
         _activeLadder = null;
         _state = MoveState.Walking;
-        _velocity.y = 0f;
+        if (_suppressLadder == null)
+        {
+            _velocity = Vector3.zero;
+            _horizontalVelocity = Vector3.zero;
+        }
     }
 
     void UpdateCrouchState()

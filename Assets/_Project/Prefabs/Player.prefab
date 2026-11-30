@@ -160,7 +160,7 @@ MonoBehaviour:
       yaw: 0.12
       roll: 0.4
     climb:
-      stepsPerSecond: 0.8
+      stepsPerSecond: 1.29
       vertical: 0.022
       horizontal: 0.006
       forward: 0.004
@@ -251,9 +251,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerBody
   model: {fileID: 919132149155446097, guid: a11a1e3ccf9543640ac24362e4ed3a13, type: 3}
   controller: {fileID: 9100000, guid: bc14a6fc6c341724fb31864fbda3fd8b, type: 2}
-  modelScale: 0.887
-  feetLift: 0
-  lookDownShare: 0.4
+  fit:
+    modelScale: 0.887
+    feetLift: 0
+    eyeForward: 0.12
+    solePitch: -20
+    toePitch: 20
+    neckPitchShare: 0.25
+    headPitchShare: 0.45
 --- !u!1 &4659948306774317442
 GameObject:
   m_ObjectHideFlags: 0
@@ -315,7 +320,7 @@ GameObject:
   m_IsActive: 1
 --- !u!4 &2343994148931117411
 Transform:
-  m_ObjectHideFlags:0
+  m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}

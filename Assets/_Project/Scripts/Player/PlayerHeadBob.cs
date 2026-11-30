@@ -74,7 +74,7 @@ public class HeadBobSettings
 
     public HeadBobProfile climb = new()
     {
-        stepsPerSecond = 0.8f,
+        stepsPerSecond = 1.29f,
         vertical = 0.022f,
         horizontal = 0.006f,
         forward = 0.004f,
