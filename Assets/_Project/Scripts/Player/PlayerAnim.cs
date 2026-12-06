@@ -12,7 +12,6 @@ public static class PlayerAnim
     public const string Fall = "Fall";
     public const string Grounded = "Grounded";
     public const string AirRate = "AirRate";
-    public const string Climb = "Climb";
 
     public const string StateCrouch = "Crouch";
     public const string StateFallingIdle = "Falling Idle";
@@ -20,7 +19,7 @@ public static class PlayerAnim
     public const string StateLand = "Land";
     public const string StateFall = "Fall";
     public const string StateJump = "Jump";
-    public const string StateClimb = "Climb";
+    public const string StateWalkBack = "Walk Back";
 
     public static readonly int SpeedHash = Animator.StringToHash(Speed);
     public static readonly int CrouchHash = Animator.StringToHash(Crouch);
@@ -30,7 +29,6 @@ public static class PlayerAnim
     public static readonly int FallHash = Animator.StringToHash(Fall);
     public static readonly int GroundedHash = Animator.StringToHash(Grounded);
     public static readonly int AirRateHash = Animator.StringToHash(AirRate);
-    public static readonly int ClimbHash = Animator.StringToHash(Climb);
 
     public static readonly int CrouchState = Animator.StringToHash(StateCrouch);
     public static readonly int FallingIdleState = Animator.StringToHash(StateFallingIdle);
@@ -38,7 +36,7 @@ public static class PlayerAnim
     public static readonly int LandState = Animator.StringToHash(StateLand);
     public static readonly int FallState = Animator.StringToHash(StateFall);
     public static readonly int JumpState = Animator.StringToHash(StateJump);
-    public static readonly int ClimbState = Animator.StringToHash(StateClimb);
+    public static readonly int WalkBackState = Animator.StringToHash(StateWalkBack);
 
     public static readonly string[] Parameters =
     {
@@ -49,7 +47,6 @@ public static class PlayerAnim
         Jump,
         Fall,
         Grounded,
-        AirRate,
-        Climb
+        AirRate
     };
 }

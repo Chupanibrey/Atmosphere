@@ -1,7 +1,8 @@
 using UnityEngine;
 
 [RequireComponent(typeof(PlayerController))]
-[RequireComponent(typeof(PlayerHeadBob))]
+[RequireComponent(typeof(PlayerBody))]
+[DefaultExecutionOrder(220)]
 public class PlayerFootsteps : MonoBehaviour
 {
     [SerializeField] FootstepClips defaultClips;
@@ -9,7 +10,6 @@ public class PlayerFootsteps : MonoBehaviour
     [Range(0f, 1f)] [SerializeField] float walkVolume = 0.6f;
     [SerializeField] float sprintVolumeMul = 1.35f;
     [SerializeField] float crouchVolumeMul = 0.45f;
-    [SerializeField] float climbVolumeMul = 0.7f;
     [SerializeField] float volumeJitter = 0.12f;
     [SerializeField] Vector2 pitchRange = new(0.94f, 1.06f);
     [SerializeField] LayerMask groundMask = ~0;
@@ -17,6 +17,7 @@ public class PlayerFootsteps : MonoBehaviour
     const int Voices = 4;
 
     PlayerController _player;
+    PlayerBody _body;
     PlayerHeadBob _bob;
     AudioSource[] _voices;
     int _voice;
@@ -26,11 +27,15 @@ public class PlayerFootsteps : MonoBehaviour
     float _airStartY;
     bool _wasGrounded = true;
     float _blockBobStep;
+    float _stepPhase;
+    bool _hasStepPhase;
+    Animator _animator;
     readonly RaycastHit[] _hits = new RaycastHit[8];
 
     void Awake()
     {
         _player = GetComponent<PlayerController>();
+        _body = GetComponent<PlayerBody>();
         _bob = GetComponent<PlayerHeadBob>();
         var root = new GameObject("Footstep Voices");
         root.transform.SetParent(transform, false);
@@ -56,7 +61,7 @@ public class PlayerFootsteps : MonoBehaviour
     {
         float y = transform.position.y;
         float rise = y - _lastY;
-        bool grounded = _player.IsGrounded && !_player.IsClimbing;
+        bool grounded = _player.IsGrounded;
 
         if (_wasGrounded && !grounded)
             _airStartY = _lastY;
@@ -67,39 +72,74 @@ public class PlayerFootsteps : MonoBehaviour
 
         _wasGrounded = grounded;
         _lastY = y;
+        TrackClip();
+    }
+
+    // Два удара на цикл клипа: в начале и в середине. Скорость клипа сама задаёт темп.
+    void TrackClip()
+    {
+        if (_animator == null)
+            _animator = GetComponentInChildren<Animator>();
+        if (_animator == null || !_player.IsGrounded || _player.PlanarSpeed <= 0.2f || Time.time < _blockBobStep)
+        {
+            _hasStepPhase = false;
+            return;
+        }
+
+        AnimatorStateInfo state = _animator.IsInTransition(0)
+            ? _animator.GetNextAnimatorStateInfo(0)
+            : _animator.GetCurrentAnimatorStateInfo(0);
+        int hash = state.shortNameHash;
+        bool stepping = hash == PlayerAnim.LocomotionState || hash == PlayerAnim.CrouchState || hash == PlayerAnim.WalkBackState;
+        if (!stepping)
+        {
+            _hasStepPhase = false;
+            return;
+        }
+
+        float phase = state.normalizedTime;
+        if (!_hasStepPhase)
+        {
+            _stepPhase = phase;
+            _hasStepPhase = true;
+            return;
+        }
+
+        float from = Repeat01(_stepPhase);
+        float to = Repeat01(phase);
+        float span = to - from;
+        if (span < 0f)
+            span += 1f;
+        _stepPhase = phase;
+        if (span <= 0f || span > 0.35f)
+            return;
+
+        float end = from + span;
+        if (Crossed(from, end, 0.02f) || Crossed(from, end, 0.52f))
+            PlayStep();
+    }
+
+    static float Repeat01(float value)
+    {
+        float fraction = value % 1f;
+        return fraction < 0f ? fraction + 1f : fraction;
+    }
+
+    static bool Crossed(float from, float to, float mark)
+    {
+        return from < mark && to >= mark;
     }
 
     void OnEnable()
     {
-        if (_bob != null)
-            _bob.Stepped += OnStepped;
         if (_player != null)
             _player.Landed += OnLanded;
     }
 
     void OnDisable()
     {
-        if (_bob != null)
-            _bob.Stepped -= OnStepped;
         if (_player != null)
             _player.Landed -= OnLanded;
-    }
-
-    void OnStepped()
-    {
-        if (Time.time < _blockBobStep)
-            return;
-
-        if (_player.IsClimbing)
-        {
-            Play(Resolve().Steps, ref _lastStep, walkVolume * climbVolumeMul);
-            return;
-        }
-
-        if (!_player.IsGrounded)
-            return;
-
-        PlayStep();
     }
 
     void PlayStep()
@@ -108,7 +148,6 @@ public class PlayerFootsteps : MonoBehaviour
         {
             PlayerGait.Sprint => sprintVolumeMul,
             PlayerGait.Crouch => crouchVolumeMul,
-            PlayerGait.Climb => climbVolumeMul,
             _ => 1f
         };
 
@@ -123,9 +162,6 @@ public class PlayerFootsteps : MonoBehaviour
 
     void OnLanded(float fallSpeed)
     {
-        if (_player.IsClimbing)
-            return;
-
         float drop = _airStartY - transform.position.y;
         if (drop >= 0.1f && drop <= 0.5f)
         {

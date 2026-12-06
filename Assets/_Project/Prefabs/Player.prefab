@@ -15,6 +15,7 @@ GameObject:
   - component: {fileID: 746484667693946977}
   - component: {fileID: 5748392016574839201}
   - component: {fileID: 6348285667036289584}
+  - component: {fileID: 8919636620358981845}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -106,10 +107,6 @@ MonoBehaviour:
     standingCameraY: 1.746
     cameraY: 1.067
     lerpSpeed: 12
-  climb:
-    speed: 1.2
-    strafeSpeed: 0.6
-    attachDot: 0.25
   bodyVisual: {fileID: 2336057576188549549}
 --- !u!114 &7157966177702710721
 MonoBehaviour:
@@ -159,14 +156,6 @@ MonoBehaviour:
       pitch: 0.25
       yaw: 0.12
       roll: 0.4
-    climb:
-      stepsPerSecond: 1.29
-      vertical: 0.022
-      horizontal: 0.006
-      forward: 0.004
-      pitch: 0.2
-      yaw: 0.06
-      roll: 0.2
     idle:
       stepsPerSecond: 1.8
       vertical: 0.005
@@ -231,7 +220,6 @@ MonoBehaviour:
   walkVolume: 0.6
   sprintVolumeMul: 1.35
   crouchVolumeMul: 0.45
-  climbVolumeMul: 0.7
   volumeJitter: 0.12
   pitchRange: {x: 0.94, y: 1.06}
   groundMask:
@@ -259,6 +247,24 @@ MonoBehaviour:
     toePitch: 20
     neckPitchShare: 0.25
     headPitchShare: 0.45
+--- !u!114 &8919636620358981845
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 996875187828747087}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d2312d43f327c3d499d4ab097dd7b27f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerInteraction
+  reach: 2.4
+  minHoldDistance: 0.85
+  maxHoldDistance: 2.2
+  breakStretch: 0.9
+  spring: 180
+  damper: 18
 --- !u!1 &4659948306774317442
 GameObject:
   m_ObjectHideFlags: 0

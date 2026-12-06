@@ -42,7 +42,7 @@ public class PlayerBody : MonoBehaviour
     static readonly int ColorId = Shader.PropertyToID("_Color");
     static readonly int ClipDistanceId = Shader.PropertyToID("_ClipDistance");
 
-    const float HideNearCamera = 0.12f;
+    const float HideNearCamera = 0.03f;
     const float AnkleClearanceFallback = 0.07f;
     const string HeadLayer = "PlayerHead";
 
@@ -54,7 +54,6 @@ public class PlayerBody : MonoBehaviour
     Animator _animator;
     Transform _character;
     bool _crouchSent;
-    bool _climbSent;
     bool _backSent;
     bool _groundedSent;
     bool _fallSent;
@@ -132,6 +131,13 @@ public class PlayerBody : MonoBehaviour
         return _hasEye;
     }
 
+    public bool TryGetFeet(out Transform left, out Transform right)
+    {
+        left = _leftFoot;
+        right = _rightFoot;
+        return left != null || right != null;
+    }
+
     public float MoveScale { get; private set; } = 1f;
 
     void Update()
@@ -140,9 +146,8 @@ public class PlayerBody : MonoBehaviour
             return;
 
         ReadLayer();
-        bool climbing = _player.IsClimbing;
-        bool crouching = _player.IsCrouching && !climbing;
-        float planar = climbing ? 0f : _player.PlanarSpeed;
+        bool crouching = _player.IsCrouching;
+        float planar = _player.PlanarSpeed;
 
         _animator.SetFloat(PlayerAnim.SpeedHash, crouching ? 0f : planar, 0.12f, Time.deltaTime);
         if (crouching != _crouchSent)
@@ -151,44 +156,27 @@ public class PlayerBody : MonoBehaviour
             _animator.SetBool(PlayerAnim.CrouchHash, crouching);
         }
 
-        if (climbing != _climbSent)
-        {
-            _climbSent = climbing;
-            _animator.SetBool(PlayerAnim.ClimbHash, climbing);
-        }
-
-        // На лестнице 1 — это полная скорость лазания. Ноль держит позу, клип не крутится на месте.
-        float rate = 1f;
-        if (climbing)
-        {
-            float gait = _player.CurrentGaitSpeed;
-            rate = gait > 0.01f ? _player.Velocity.magnitude / gait : 0f;
-        }
-        else if (crouching)
-        {
-            rate = planar;
-        }
-
-        if (climbing || crouching)
+        float rate = crouching ? planar : 1f;
+        if (crouching)
             _animator.SetFloat(PlayerAnim.RateHash, rate, 0.12f, Time.deltaTime);
         else if (_rateSent != 1f)
             _animator.SetFloat(PlayerAnim.RateHash, 1f);
         _rateSent = rate;
 
-        bool back = WantsBack(crouching, climbing);
+        bool back = WantsBack(crouching);
         if (back != _backSent)
         {
             _backSent = back;
             _animator.SetBool(PlayerAnim.BackHash, back);
         }
 
-        UpdateAir(climbing);
+        UpdateAir();
         MoveScale = LandingMoveScale();
     }
 
-    bool WantsBack(bool crouching, bool climbing)
+    bool WantsBack(bool crouching)
     {
-        if (crouching || climbing || !_player.IsGrounded)
+        if (crouching || !_player.IsGrounded)
             return false;
 
         Vector3 velocity = _player.Velocity;
@@ -218,10 +206,10 @@ public class PlayerBody : MonoBehaviour
         _animator.SetTrigger(PlayerAnim.JumpHash);
     }
 
-    void UpdateAir(bool climbing)
+    void UpdateAir()
     {
         bool grounded = _player.IsGrounded;
-        if (grounded || climbing)
+        if (grounded)
             _airTime = 0f;
         else
             _airTime += Time.deltaTime;
@@ -241,16 +229,6 @@ public class PlayerBody : MonoBehaviour
         {
             _fallSent = falling;
             _animator.SetBool(PlayerAnim.FallHash, falling);
-        }
-
-        if (climbing && _airGraph)
-        {
-            _airGraph = false;
-            _leftGround = false;
-            _animator.ResetTrigger(PlayerAnim.JumpHash);
-            SetAirRate(1f);
-            _animator.CrossFadeInFixedTime(PlayerAnim.ClimbState, 0.15f);
-            return;
         }
     }
 
@@ -484,12 +462,12 @@ public class PlayerBody : MonoBehaviour
         Vector3 velocity = _player.Velocity;
         velocity.y = 0f;
         float speed = velocity.magnitude;
-        bool steer = !_player.IsCrouching && !_player.IsClimbing && _player.IsGrounded && !AirPose();
+        bool steer = !_player.IsCrouching && _player.IsGrounded && !AirPose();
         if (steer && speed > 0.2f)
         {
             Vector3 direction = velocity / speed;
-        // Шаг назад уже смотрит в -forward, доворачиваем его, а не разворачиваем корпус.
-        Vector3 facing = Vector3.Dot(direction, transform.forward) < -0.2f
+            // Шаг назад уже смотрит в -forward, доворачиваем его, а не разворачиваем корпус.
+            Vector3 facing = Vector3.Dot(direction, transform.forward) < -0.2f
                 ? -transform.forward
                 : transform.forward;
             // 90° на одном суставе ломает поясницу.

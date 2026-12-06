@@ -164,7 +164,7 @@ public class PlayerLean : MonoBehaviour
 
     float ReadAxis()
     {
-        if (_player.IsClimbing || _leanAction == null)
+        if (_leanAction == null)
             return 0f;
 
         return _leanAction.ReadValue<float>();

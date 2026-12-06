@@ -72,17 +72,6 @@ public class HeadBobSettings
         roll = 0.4f
     };
 
-    public HeadBobProfile climb = new()
-    {
-        stepsPerSecond = 1.29f,
-        vertical = 0.022f,
-        horizontal = 0.006f,
-        forward = 0.004f,
-        pitch = 0.2f,
-        yaw = 0.06f,
-        roll = 0.2f
-    };
-
     public HeadBobProfile idle = new()
     {
         stepsPerSecond = 1.8f,
@@ -168,11 +157,9 @@ public class PlayerHeadBob : MonoBehaviour
 
     void UpdateBob(float dt)
     {
-        // На лестнице горизонтальной скорости нет.
-        bool climbing = _player.IsClimbing;
-        float speed = climbing ? _player.Velocity.magnitude : _player.PlanarSpeed;
+        float speed = _player.PlanarSpeed;
         bool moving = speed > settings.minSpeed;
-        bool canBob = moving && (_player.IsGrounded || climbing);
+        bool canBob = moving && _player.IsGrounded;
 
         float gaitSpeed = Mathf.Max(0.01f, _player.CurrentGaitSpeed);
         float targetWeight = canBob ? Mathf.InverseLerp(settings.minSpeed, gaitSpeed, speed) : 0f;
@@ -232,7 +219,6 @@ public class PlayerHeadBob : MonoBehaviour
         {
             PlayerGait.Sprint => settings.sprint,
             PlayerGait.Crouch => settings.crouch,
-            PlayerGait.Climb => settings.climb,
             _ => settings.walk
         };
     }

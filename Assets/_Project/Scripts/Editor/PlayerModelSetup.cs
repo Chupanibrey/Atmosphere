@@ -651,61 +651,6 @@ public static class PlayerModelSetup
         fallImporter.SaveAndReimport();
     }
 
-    public static string AddClimb()
-    {
-        const string path = "Assets/_Project/Animations/Player/Climb/Climbing.fbx";
-        var avatar = FindAvatar();
-        ConfigureClip(path, avatar, "Climbing");
-        var clip = FirstClip(path);
-        var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
-        EnsureParameter(controller, "Climb", AnimatorControllerParameterType.Bool);
-        EnsureParameter(controller, "Rate", AnimatorControllerParameterType.Float);
-
-        var machine = controller.layers[0].stateMachine;
-        var state = FindStateOrNull(machine, "Climb") ?? machine.AddState("Climb", new Vector3(320f, 50f, 0f));
-        state.motion = clip;
-        state.speed = 1f;
-        state.speedParameter = "Rate";
-        state.speedParameterActive = true;
-
-        ClearTransitions(state);
-        var locomotion = FindState(machine, "Locomotion");
-        var back = state.AddTransition(locomotion);
-        back.hasExitTime = false;
-        back.hasFixedDuration = true;
-        back.duration = 0.16f;
-        back.AddCondition(AnimatorConditionMode.IfNot, 0f, "Climb");
-
-        var jump = FindStateOrNull(machine, "Jump");
-        if (jump != null)
-        {
-            var toJump = state.AddTransition(jump);
-            toJump.hasExitTime = false;
-            toJump.hasFixedDuration = true;
-            toJump.duration = 0.06f;
-            toJump.AddCondition(AnimatorConditionMode.If, 0f, "Jump");
-        }
-
-        string[] sources = { "Locomotion", "Crouch", "Walk Back", "Jump", "Fall", "Falling Idle", "Land" };
-        for (int i = 0; i < sources.Length; i++)
-        {
-            var from = FindStateOrNull(machine, sources[i]);
-            if (from == null)
-                continue;
-
-            StripTransitions(from, state);
-            var toClimb = from.AddTransition(state);
-            toClimb.hasExitTime = false;
-            toClimb.hasFixedDuration = true;
-            toClimb.duration = 0.16f;
-            toClimb.AddCondition(AnimatorConditionMode.If, 0f, "Climb");
-        }
-
-        EditorUtility.SetDirty(controller);
-        AssetDatabase.SaveAssets();
-        return "len=" + clip.length.ToString("0.00");
-    }
-
     public static string AddWalkBack()
     {
         var avatar = FindAvatar();

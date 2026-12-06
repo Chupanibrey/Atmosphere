@@ -65,11 +65,12 @@ Shader "Atmosphere/FirstPersonBody"
             {
                 Varyings output;
                 VertexPositionInputs position = GetVertexPositionInputs(input.positionOS.xyz);
-                VertexNormalInputs normal = GetVertexNormalInputs(input.normalOS);
+                // Без касательной модели карта нормалей считается от мировой оси X и даёт полосы.
+                VertexNormalInputs normal = GetVertexNormalInputs(input.normalOS, input.tangentOS);
                 output.positionCS = position.positionCS;
                 output.positionWS = position.positionWS;
                 output.normalWS = normal.normalWS;
-                output.tangentWS = float4(normal.tangentWS, input.tangentOS.w);
+                output.tangentWS = float4(normal.tangentWS, input.tangentOS.w * GetOddNegativeScale());
                 output.uv = TRANSFORM_TEX(input.uv, _BaseMap);
                 output.fog = ComputeFogFactor(position.positionCS.z);
                 return output;
