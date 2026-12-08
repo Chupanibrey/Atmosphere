@@ -120,10 +120,7 @@ public class HeadBobProfile
     public float roll = 0.5f;
 }
 
-/// <summary>
-/// Покачивание камеры.
-/// </summary>
-[DefaultExecutionOrder(100)] // до сборки камеры в PlayerController
+[DefaultExecutionOrder(100)]
 [RequireComponent(typeof(PlayerController))]
 public class PlayerHeadBob : MonoBehaviour
 {
@@ -137,7 +134,6 @@ public class PlayerHeadBob : MonoBehaviour
     Vector3 _bobEuler;
     float _landingDip;
 
-    /// <summary>Нижняя точка камеры: один вызов на шаг, без второго расчёта фазы.</summary>
     public event Action Stepped;
 
     public HeadBobSettings Settings => settings;
@@ -172,7 +168,7 @@ public class PlayerHeadBob : MonoBehaviour
 
     void UpdateBob(float dt)
     {
-        // На вертикальной лестнице горизонтальной скорости нет — берём полный вектор.
+        // На лестнице горизонтальной скорости нет.
         bool climbing = _player.IsClimbing;
         float speed = climbing ? _player.Velocity.magnitude : _player.PlanarSpeed;
         bool moving = speed > settings.minSpeed;
@@ -188,7 +184,7 @@ public class PlayerHeadBob : MonoBehaviour
         float previousPhase = _bobPhase;
         if (_bobWeight > 0.01f)
         {
-            // шаги/с, а не м/с
+            // stepsPerSecond это частота шага, не метры в секунду.
             float speedRatio = Mathf.Clamp(speed / gaitSpeed, 0f, 1.25f);
             _bobPhase += profile.stepsPerSecond * Mathf.PI * speedRatio * dt;
             NotifyStep(previousPhase, _bobPhase);
@@ -212,14 +208,14 @@ public class PlayerHeadBob : MonoBehaviour
         targetOffset.y -= _landingDip;
         Vector3 targetEuler = (walkEuler * _bobWeight + idleEuler * idleWeight) * settings.amount;
 
-        float recover = 1f - Mathf.Exp(-settings.returnSpeed * dt); // тот же smoothing, что у приседа
+        float recover = 1f - Mathf.Exp(-settings.returnSpeed * dt);
         _bobOffset = Vector3.Lerp(_bobOffset, targetOffset, recover);
         _bobEuler = Vector3.Lerp(_bobEuler, targetEuler, recover);
     }
 
     void NotifyStep(float previousPhase, float phase)
     {
-        // sin(2φ) = -1 при φ = 3π/4 + πk. Пока вес маленький, это ещё не шаг.
+        // Шаг только в нижней точке качки. Пока вес маленький, это ещё не шаг.
         if (_bobWeight <= 0.25f || Stepped == null)
             return;
 

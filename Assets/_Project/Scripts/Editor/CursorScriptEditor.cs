@@ -7,10 +7,6 @@ using Unity.CodeEditor;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>
-/// Подключение Cursor к генератору .csproj.
-/// External Tools => «Cursor».
-/// </summary>
 [InitializeOnLoad]
 public class CursorScriptEditor : IExternalCodeEditor
 {
@@ -124,7 +120,6 @@ public class CursorScriptEditor : IExternalCodeEditor
         line = Math.Max(1, line);
         column = Math.Max(0, column);
 
-        // Поднятие solution.
         var args = string.IsNullOrEmpty(path)
             ? $"\"{projectRoot}\""
             : $"\"{projectRoot}\" -g \"{path}\":{line}:{column}";
@@ -149,7 +144,7 @@ public class CursorScriptEditor : IExternalCodeEditor
 
     static IGenerator GetSdkGenerator()
     {
-        // 1 = SDK, как у VS / VS Code.
+        // В пакете enum закрыт. 1 у них это SDK-генератор, тот же что у VS Code.
         var assembly = typeof(VisualStudioEditor).Assembly;
         var factory = assembly.GetType("Microsoft.Unity.VisualStudio.Editor.GeneratorFactory");
         var styleType = assembly.GetType("Microsoft.Unity.VisualStudio.Editor.GeneratorStyle");

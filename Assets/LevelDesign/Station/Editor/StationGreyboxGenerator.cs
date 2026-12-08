@@ -10,7 +10,7 @@ using UnityEngine.SceneManagement;
 
 namespace StationGreybox.Editor
 {
-    // All coordinates in the source plan are XY; V maps them to Unity XZ.
+    // В json план в XY. V кладёт это в XZ.
     public static class StationGreyboxGenerator
     {
         const string Source = "Assets/LevelDesign/Station/station_layout_v4_story.json";
@@ -51,7 +51,10 @@ namespace StationGreybox.Editor
             if(old.Length>1) throw new InvalidOperationException("Multiple generated roots: select a clean test scene.");
             if(old.Length==1 && !EditorUtility.DisplayDialog("Regenerate station?","Only STATION_GREYBOX_GENERATED will be replaced. Manual edits under this root will be lost. Other objects remain unchanged.","Regenerate","Cancel")) return;
             Directory.CreateDirectory(Folder);
-            meshFolder=Folder+"/Meshes_"+Guid.NewGuid().ToString("N"); Directory.CreateDirectory(meshFolder);
+            meshFolder=Folder+"/Meshes";
+            if (AssetDatabase.IsValidFolder(meshFolder))
+                AssetDatabase.DeleteAsset(meshFolder);
+            Directory.CreateDirectory(meshFolder);
             AssetDatabase.Refresh(); meshIndex=0;
             wall=MaterialAsset("Wall",new Color(.48f,.51f,.54f)); floor=MaterialAsset("Floor",new Color(.3f,.34f,.37f)); accent=MaterialAsset("Gate",new Color(.9f,.46f,.12f));
             root=Group(RootName+"_BUILDING",null);
@@ -78,12 +81,13 @@ namespace StationGreybox.Editor
                 Path(Polygon(data["exterior_intro"]["exploration_spur"]["centerline_xy"]),3,ext);
                 var spawn=Group("StationPlayerSpawn",root); var route=Polygon(data["exterior_intro"]["main_approach_centerline_xy"]);
                 spawn.position=V(P(data["exterior_intro"]["player_spawn"]["xy"])); spawn.rotation=Quaternion.LookRotation(V(route[1]-route[0]));
-                // G1 relocation is deliberate: the original (67,42) marker can be bypassed through C03b.
+                // Старая точка (67,42) обходится через C03b, поэтому G1 стоит в проёме.
                 Wall(new Vector2(68,42.75f),new Vector2(68,45.25f),0,DoorHeight,root,"Door_G1",accent);
                 Wall(new Vector2(97.75f,30),new Vector2(100.25f,30),0,DoorHeight,root,"Door_G2",accent);
                 Vertical(rooms); Restricted(rooms.Single(r=>r.id=="05").parent);
                 var light=Group("Greybox_WorkLight",root).gameObject.AddComponent<Light>(); light.type=LightType.Directional; light.intensity=1.2f; light.transform.rotation=Quaternion.Euler(50,-30,0);
                 root.name=RootName;
+                DeleteStaleMeshFolders();
                 Undo.RegisterCreatedObjectUndo(root.gameObject,"Generate station greybox");
                 if(old.Length==1) Undo.DestroyObjectImmediate(old[0]);
                 EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene()); AssetDatabase.SaveAssets();
@@ -91,6 +95,15 @@ namespace StationGreybox.Editor
                 Debug.Log("Station greybox generated: 15 rooms, 19 corridor polygons. G1/G2 closed. Use Tools/Station/Validate Routes.");
             }
             catch { UnityEngine.Object.DestroyImmediate(root.gameObject); throw; }
+        }
+        static void DeleteStaleMeshFolders()
+        {
+            string full = System.IO.Path.GetFullPath(Folder);
+            if (!Directory.Exists(full))
+                return;
+
+            foreach (string dir in Directory.GetDirectories(full, "Meshes_*"))
+                AssetDatabase.DeleteAsset(Folder + "/" + System.IO.Path.GetFileName(dir));
         }
         static List<Region> ReadRegions(JToken a) => a.Select(x=>new Region{id=(string)x["id"],name=(string)x["name"],p=Polygon(x["polygon_xy"])}).ToList();
         static Material MaterialAsset(string name,Color color)
@@ -131,11 +144,10 @@ namespace StationGreybox.Editor
                     if(corridors!=null)
                     {
                         var n=new Vector2(-d.y,d.x).normalized*.01f;
-                        // An overlapping edge is internal only when the UNION has floor on BOTH sides.
-                        // Collinear outer edges with floor on the same side must retain a wall.
+                        // Стену убираем только если пол есть с обеих сторон. Иначе это внешний край.
                         if(corridors.Any(c=>Inside(mid+n,c.p)) && corridors.Any(c=>Inside(mid-n,c.p)))continue;
                         if(corridors.TakeWhile(c=>c!=r).Any(c=>Enumerable.Range(0,c.p.Count).Any(j=>On(mid,c.p[j],c.p[(j+1)%c.p.Count]))))continue;
-                        if(rooms.Any(c=>Enumerable.Range(0,c.p.Count).Any(j=>On(mid,c.p[j],c.p[(j+1)%c.p.Count]))))continue; // room owns the shared wall
+                        if(rooms.Any(c=>Enumerable.Range(0,c.p.Count).Any(j=>On(mid,c.p[j],c.p[(j+1)%c.p.Count]))))continue;
                     }
                     bool opening=doors.Any(q=>On(mid,q[0],q[1])&&On(q[0],a,b)&&On(q[1],a,b));
                     string name=(opening?"Lintel_":"Wall_")+i+"_"+k;
@@ -145,7 +157,7 @@ namespace StationGreybox.Editor
                 }
             }
         }
-        // Ear clipping preserves concave outlines and diagonal walls. No bounding-box floors.
+        // Обычный bounding box съедает диагонали и вмятины плана.
         static List<int> Triangulate(List<Vector2> p)
         {
             if(p.Count<3)throw new InvalidDataException("Polygon needs at least 3 vertices.");
@@ -185,7 +197,7 @@ namespace StationGreybox.Editor
         static GameObject MeshObject(string name,Vector3[] vertices,int[] indices,Transform parent,Material mat)
         {
             var mesh=new Mesh{name=name};mesh.vertices=vertices;mesh.triangles=indices;
-            // Two-sided collision triangles share vertices; explicit normals prevent their cancellation.
+            // Две стороны делят вершины. Без явной нормали они гасят друг друга.
             var normal=Vector3.Cross(vertices[indices[1]]-vertices[indices[0]],vertices[indices[2]]-vertices[indices[0]]).normalized;
             mesh.normals=Enumerable.Repeat(normal,vertices.Length).ToArray();mesh.RecalculateBounds();
             AssetDatabase.CreateAsset(mesh,meshFolder+"/"+(meshIndex++).ToString("D4")+".asset");
@@ -226,7 +238,6 @@ namespace StationGreybox.Editor
         static void Restricted(Transform parent)
         {
             var p=Group("PROPOSED_05_Partitions_ReviewInPlayMode",parent);
-            // 05a north vestibule -> 05b west -> 05c east; south exit leads to 05d.
             Wall(new Vector2(91,24),new Vector2(95,24),0,4.5f,p,"Partition_05a_West",wall);
             Wall(new Vector2(97.5f,24),new Vector2(111,24),0,4.5f,p,"Partition_05a_East",wall);
             Wall(new Vector2(95,24),new Vector2(97.5f,24),3,1.5f,p,"Lintel_05a_05b",wall);
@@ -236,7 +247,6 @@ namespace StationGreybox.Editor
             Wall(new Vector2(91,17),new Vector2(104,17),0,4.5f,p,"Partition_To_StairWest",wall);
             Wall(new Vector2(106.5f,17),new Vector2(111,17),0,4.5f,p,"Partition_To_StairEast",wall);
             Wall(new Vector2(104,17),new Vector2(106.5f,17),3,1.5f,p,"Lintel_05c_05d",wall);
-            // A short westbound ramp terminates at a closed level-2 placeholder, no second level.
             Ramp("Descent_To_Level2",new Vector2(99,13.5f),new Vector2(95,13.5f),0,-1.5f,2.5f,p);
             Floor(RectPoly(Rect.MinMaxRect(94,11,95,16)),-1.5f,p,"Bottom_Landing",floor,null);
             Wall(new Vector2(94,11),new Vector2(94,16),-1.5f,4.5f,p,"Level2_Transition_Placeholder",accent);
@@ -292,7 +302,7 @@ namespace StationGreybox.Editor
         {
             var g=Selection.activeGameObject;if(g==null||!g.TryGetComponent<CharacterController>(out var cc)||EditorUtility.IsPersistent(g))throw new InvalidOperationException("Select a scene player with CharacterController.");
             var spawn=FindRoot().transform.Find("StationPlayerSpawn");Undo.RecordObject(g.transform,"Move player to spawn");
-            g.transform.SetPositionAndRotation(spawn.position+Vector3.up*(cc.height/2-cc.center.y+cc.skinWidth+.02f),spawn.rotation);EditorSceneManager.MarkSceneDirty(g.scene);
+            g.transform.SetPositionAndRotation(spawn.position + Vector3.up * (cc.height * 0.5f - cc.center.y), spawn.rotation);EditorSceneManager.MarkSceneDirty(g.scene);
         }
         [MenuItem("Tools/Station/Validate Routes")]
         public static void ValidateRoutes()

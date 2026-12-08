@@ -1,10 +1,7 @@
 using System;
 using UnityEngine;
 
-/// <summary>
-/// Односторонние стены прототипа видны лучу только с включёнными задними гранями.
-/// Вложенные блоки возвращают флаг как было.
-/// </summary>
+// У серых стен полигон с одной стороны, обычный луч их не видит.
 readonly struct BackfaceQueries : IDisposable
 {
     readonly bool _previous;

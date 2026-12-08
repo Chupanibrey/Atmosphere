@@ -1,8 +1,5 @@
 using UnityEngine;
 
-/// <summary>
-/// Маркер лестницы. Вешаем на объект с триггер-коллайдером.
-/// </summary>
 [RequireComponent(typeof(Collider))]
 public class Ladder : MonoBehaviour
 {
@@ -14,7 +11,6 @@ public class Ladder : MonoBehaviour
 
     public Vector3 ClimbUp => transform.TransformDirection(localUp).normalized;
     public Vector3 AttachDirection => transform.TransformDirection(localFace).normalized;
-    // Вбок по лестнице: перпендикуляр к «вверх» и «лицом к ней».
     public Vector3 ClimbRight => Vector3.Cross(ClimbUp, AttachDirection).normalized;
 
     void Reset()

@@ -26,9 +26,6 @@ public class PlayerLeanSettings
     public LayerMask obstructionMask = ~0;
 }
 
-/// <summary>
-/// Выглядывание из-за угла: Q влево, E вправо.
-/// </summary>
 [DefaultExecutionOrder(110)]
 [RequireComponent(typeof(PlayerController))]
 public class PlayerLean : MonoBehaviour

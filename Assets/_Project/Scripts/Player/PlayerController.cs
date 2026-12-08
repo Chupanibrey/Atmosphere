@@ -77,9 +77,6 @@ public class PlayerClimbSettings
     public float attachDot = 0.25f;
 }
 
-/// <summary>
-/// Движение FPS-персонажа: ходьба, бег, присед, прыжок, лестницы, обзор.
-/// </summary>
 [DefaultExecutionOrder(200)]
 [RequireComponent(typeof(CharacterController))]
 public class PlayerController : MonoBehaviour
@@ -100,6 +97,7 @@ public class PlayerController : MonoBehaviour
     CharacterController _controller;
     PlayerLean _lean;
     PlayerBody _body;
+    PlayerAbility[] _abilities = System.Array.Empty<PlayerAbility>();
     InputAction _moveAction;
     InputAction _lookAction;
     InputAction _jumpAction;
@@ -178,14 +176,14 @@ public class PlayerController : MonoBehaviour
         }
     }
 
-    /// <summary>Скорость падения в момент касания земли, м/с. Отрицательная.</summary>
+    // Отрицательная: это скорость падения в момент касания пола.
     public event Action<float> Landed;
 
     public event Action Jumped;
 
     public float ConsumeLandingImpact()
     {
-        // Кадр удара забирает покачивание камеры. Шаги слушают Landed и этот вызов не делают.
+        // Шаги этот вызов не делают, им хватает Landed. Иначе один удар съедается дважды.
         float impact = _landingImpactSpeed;
         _landingImpactSpeed = 0f;
         return impact;
@@ -214,6 +212,7 @@ public class PlayerController : MonoBehaviour
         TryGetComponent(out _lean);
         TryGetComponent(out _body);
         CacheActions();
+        BindAbilities();
 
         if (TryGetComponent(out CapsuleCollider capsuleCollider))
             capsuleCollider.enabled = false; // второй коллайдер на той же капсуле выталкивает из пола
@@ -295,11 +294,15 @@ public class PlayerController : MonoBehaviour
         CachePlanarAxes();
         HandleCrouchInput();
         UpdateJumpBuffer();
+        TickAbilities(dt);
 
-        if (_state == MoveState.Climbing)
-            TickClimbing(moveInput, dt);
-        else
-            TickWalking(moveInput, dt);
+        if (!TryAbilityMovement(moveInput, dt))
+        {
+            if (_state == MoveState.Climbing)
+                TickClimbing(moveInput, dt);
+            else
+                TickWalking(moveInput, dt);
+        }
 
         _isSprinting = _sprintAction != null && _sprintAction.IsPressed() && !_isCrouching && !IsClimbing;
         UpdateCrouchVisuals(dt);
@@ -311,7 +314,7 @@ public class PlayerController : MonoBehaviour
             return;
 
         Vector3 pos = _cameraRestLocalPos;
-        // Глаза анимации, а не формула капсулы: в приседе голова остаётся выше 1.07 м.
+        // В приседе формула капсулы сажает камеру слишком низко, берём глаза модели.
         if (_body != null && _body.TryGetEyeLocal(out Vector3 eye))
             pos = eye;
         else
@@ -344,6 +347,35 @@ public class PlayerController : MonoBehaviour
 
         if (_activeLadder != null && other.TryGetComponent(out Ladder active) && active == _activeLadder)
             ExitLadder();
+    }
+
+    void BindAbilities()
+    {
+        _abilities = GetComponents<PlayerAbility>();
+        for (int i = 0; i < _abilities.Length; i++)
+            _abilities[i].Bind(this);
+    }
+
+    void TickAbilities(float dt)
+    {
+        for (int i = 0; i < _abilities.Length; i++)
+        {
+            PlayerAbility ability = _abilities[i];
+            if (ability != null && ability.isActiveAndEnabled)
+                ability.Tick(dt);
+        }
+    }
+
+    bool TryAbilityMovement(Vector2 moveInput, float dt)
+    {
+        for (int i = 0; i < _abilities.Length; i++)
+        {
+            PlayerAbility ability = _abilities[i];
+            if (ability != null && ability.isActiveAndEnabled && ability.TryOverrideMovement(moveInput, dt))
+                return true;
+        }
+
+        return false;
     }
 
     void CacheActions()
@@ -458,7 +490,7 @@ public class PlayerController : MonoBehaviour
             Landed?.Invoke(fallSpeed);
         }
 
-        // Иначе срыв со ступени уносит groundedStick (−8) в падение и звучит как удар.
+        // groundedStick тут −8. Если унести его в падение, короткая ступенька звучит как удар.
         if (wasGrounded && !_grounded && _velocity.y < 0f)
             _velocity.y = 0f;
 
@@ -494,7 +526,7 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
-        // Упор в стену не должен оставлять скорость бега: шаг иначе играется на месте.
+        // Иначе бег в стену оставляет скорость, и шаг крутится на месте.
         Vector3 pushDir = _horizontalVelocity / intended;
         _horizontalVelocity = moved / dt;
         _velocity.x = _horizontalVelocity.x;
@@ -539,7 +571,7 @@ public class PlayerController : MonoBehaviour
         Vector3 wishDir = GetWorldMoveDirection(moveInput);
         float towardsLadder = Vector3.Dot(wishDir, _nearbyLadder.AttachDirection);
         float lookingAtLadder = Vector3.Dot(GetPlanarForward(), _nearbyLadder.AttachDirection);
-        // Не садимся на лестницу, если просто проходим рядом боком.
+        // Мимо боком не цепляемся.
         if (towardsLadder < climb.attachDot && lookingAtLadder < climb.attachDot && moveInput.y <= 0.1f)
             return;
 
@@ -640,10 +672,29 @@ public class PlayerController : MonoBehaviour
     {
         Vector3 bottom = GetCapsuleBottom();
         Vector3 origin = bottom + Vector3.up * 3f;
-        if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 8f, jump.groundMask, QueryTriggerInteraction.Ignore))
+        var hits = Physics.RaycastAll(origin, Vector3.down, 8f, jump.groundMask, QueryTriggerInteraction.Ignore);
+        float nearest = float.MaxValue;
+        float groundY = 0f;
+        bool found = false;
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Transform hit = hits[i].transform;
+            if (hit == transform || hit.IsChildOf(transform))
+                continue;
+            if (hits[i].distance >= nearest)
+                continue;
+
+            nearest = hits[i].distance;
+            groundY = hits[i].point.y;
+            found = true;
+        }
+
+        if (!found)
             return;
 
-        float delta = hit.point.y - bottom.y;
+        // Свой коллайдер ближе пола, без фильтра игрок улетает на высоту капсулы.
+        // skinWidth потом всё равно приподнимает, поэтому сажаем ниже на этот зазор.
+        float delta = groundY - _controller.skinWidth - bottom.y;
         if (Mathf.Abs(delta) > 0.001f)
             transform.position += Vector3.up * delta;
     }

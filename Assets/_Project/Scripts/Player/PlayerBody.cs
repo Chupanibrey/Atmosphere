@@ -1,9 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>
-/// Тело в мире. Камера стоит у глаз, голова не рисуется, взгляд вниз показывает грудь снаружи.
-/// </summary>
 [DefaultExecutionOrder(150)]
 [RequireComponent(typeof(PlayerController))]
 public class PlayerBody : MonoBehaviour
@@ -170,7 +167,7 @@ public class PlayerBody : MonoBehaviour
         if (speed < 0.2f)
             return false;
 
-        // Назад тело не разворачиваем: для этого есть отдельный шаг.
+        // Назад отдельный клип, корпус туда не крутим.
         return Vector3.Dot(velocity / speed, transform.forward) < -0.2f;
     }
 
@@ -199,7 +196,7 @@ public class PlayerBody : MonoBehaviour
         else
             _airTime += Time.deltaTime;
 
-        // Короткая ступенька не дотягивает до падения. Длинный срыв — уже да.
+        // Мелкая ступенька не падение.
         bool falling = _airTime > FallDelay && _player.Velocity.y < -FallDropSpeed;
         if (falling)
             _airGraph = true;
@@ -273,14 +270,14 @@ public class PlayerBody : MonoBehaviour
         if (!_airGraph || _animator == null)
             return;
 
-        // Контроллер уже обновил землю в этом кадре. В Update флаг ещё прошлый.
+        // В Update земля ещё прошлая, контроллер уже обновился.
         bool grounded = _player.IsGrounded;
         if (!grounded)
             _leftGround = true;
 
         if (_inTransition)
         {
-            // Смешивание в полёт не должно переживать касание пола.
+            // Касание пола важнее того, что клип ещё смешивается в полёт.
             if (_leftGround && grounded && _nextState.shortNameHash != LandState)
             {
                 _airGraph = false;
@@ -301,7 +298,7 @@ public class PlayerBody : MonoBehaviour
             return;
         }
 
-        // Отрыв доигрывается целиком. Полёт только если к концу клипа ноги ещё в воздухе.
+        // Отрыв не обрываем. В падение только если к концу клипа всё ещё в воздухе.
         if (hash == JumpHash && _currentState.normalizedTime >= 0.98f)
             _animator.CrossFadeInFixedTime(FallState, 0.1f);
     }
@@ -328,7 +325,7 @@ public class PlayerBody : MonoBehaviour
 
     static float Recover(float norm)
     {
-        // Шаг только когда подъём из удара уже закончен, не в середине клипа.
+        // Шаг только когда уже встал, не посередине удара.
         float t = Mathf.InverseLerp(0.82f, 1f, norm);
         return t * t * (3f - 2f * t);
     }
@@ -348,7 +345,7 @@ public class PlayerBody : MonoBehaviour
         if (!_ankleCalibrated && !_player.IsCrouching && !InCrouchState())
             RememberAnkleClearance(position.y + _character.localPosition.y);
 
-        // Стоя на месте пол не меняется. Сдвиг больше миллиметра снова сажает подошву.
+        // На месте пол тот же.
         if (_hasPlant && (position - _plantPosition).sqrMagnitude < 0.000001f)
             return;
 
@@ -359,7 +356,7 @@ public class PlayerBody : MonoBehaviour
         _hasPlant = true;
         _plantPosition = position;
 
-        // Подошва в нуле модели. Капсула из-за skinWidth стоит выше коллайдера, поэтому сажаем кроссовок на сам пол.
+        // Подошва в нуле модели, капсула из-за skinWidth стоит выше коллайдера.
         float gap = position.y + _character.localPosition.y - hit.point.y;
         if (Mathf.Abs(gap) < 0.001f)
             return;
@@ -461,11 +458,11 @@ public class PlayerBody : MonoBehaviour
         if (steer && speed > 0.2f)
         {
             Vector3 direction = velocity / speed;
-            // Шаг назад смотрит в −forward. Его тоже доворачиваем к скорости, не разворачивая тело.
-            Vector3 facing = Vector3.Dot(direction, transform.forward) < -0.2f
+        // Шаг назад уже смотрит в -forward, доворачиваем его, а не разворачиваем корпус.
+        Vector3 facing = Vector3.Dot(direction, transform.forward) < -0.2f
                 ? -transform.forward
                 : transform.forward;
-            // Полный стрейф на 90° скручивает поясницу. Диагонали хватает меньшего угла.
+            // 90° на одном суставе ломает поясницу.
             target = Vector3.SignedAngle(facing, direction, Vector3.up);
             target = Mathf.Clamp(target, -35f, 35f);
         }
@@ -474,7 +471,7 @@ public class PlayerBody : MonoBehaviour
         if (Mathf.Abs(_moveYaw) < 0.05f)
             return;
 
-        // Ноги чуть в сторону хода. Разворот делится по позвонкам, грудь остаётся к камере.
+        // Грудь компенсирует поворот ног, иначе камера уезжает вместе с тазом.
         Vector3 pivot = transform.position;
         _hips.RotateAround(pivot, Vector3.up, _moveYaw);
         float step = -_moveYaw / _yawParts;
@@ -490,7 +487,6 @@ public class PlayerBody : MonoBehaviour
         if (_player == null)
             return;
 
-        // Прошлый крен крутил корень сетки, и кроссовки уезжали вместе с ним.
         if (_character != null)
             _character.localRotation = Quaternion.identity;
 
@@ -520,7 +516,7 @@ public class PlayerBody : MonoBehaviour
 
         _hips.RotateAround(transform.position, transform.forward, bend);
 
-        // Кость стопы возвращаем как была: подошва на полу, голень остаётся наклонённой.
+        // Таз уехал, стопы оставляем где стояли, иначе подошва уходит в пол.
         if (_leftFoot != null)
             _leftFoot.SetPositionAndRotation(leftPos, leftRot);
         if (_rightFoot != null)
@@ -588,7 +584,7 @@ public class PlayerBody : MonoBehaviour
         if (groundNormal.sqrMagnitude < 0.0001f)
             groundNormal = Vector3.up;
 
-        // Наклон как в обычной стойке: пятка и носок на одной высоте.
+        // У этой модели носок смотрит вдоль up кости. Так пятка и носок на одной высоте.
         foot.rotation = Quaternion.LookRotation(groundNormal.normalized, toes.normalized) * SolePitch;
         Transform toe = left ? _leftToes : _rightToes;
         if (toe != null)
@@ -676,7 +672,7 @@ public class PlayerBody : MonoBehaviour
             _yawParts++;
     }
 
-    // Слой виден в сцене и в тенях. Игровая камера его не рисует, поэтому голова не забивает обзор.
+    // В игре голову не рисуем, чтобы не лезла в камеру. В сцене и в тенях она есть.
     void IgnoreHeadLayer()
     {
         int layer = LayerMask.NameToLayer(HeadLayer);
