@@ -15,13 +15,14 @@ namespace StationGreybox.Editor
     {
         const string Source = "Assets/LevelDesign/Station/station_layout_v4_story.json";
         const string Folder = "Assets/LevelDesign/Station/Greybox";
+        const string Materials = Folder + "/Materials";
+        const string Reports = "Library/StationGreybox";
         const string RootName = "STATION_GREYBOX_GENERATED";
         const float DoorHeight = 3f, Thickness = .2f;
         static readonly Rect Pit = Rect.MinMaxRect(48.5f,9,57.5f,16);
         static readonly Rect Basement = Rect.MinMaxRect(94,11,99,16);
         static Transform root;
         static Material wall, floor, accent;
-        static int meshIndex;
         static string meshFolder;
         class Region { public string id, name; public List<Vector2> p; public Transform parent; }
         static Vector2 P(JToken a) => new Vector2((float)a[0], (float)a[1]);
@@ -50,12 +51,11 @@ namespace StationGreybox.Editor
             var old=SceneManager.GetActiveScene().GetRootGameObjects().Where(g=>g.name==RootName).ToArray();
             if(old.Length>1) throw new InvalidOperationException("Multiple generated roots: select a clean test scene.");
             if(old.Length==1 && !EditorUtility.DisplayDialog("Regenerate station?","Only STATION_GREYBOX_GENERATED will be replaced. Manual edits under this root will be lost. Other objects remain unchanged.","Regenerate","Cancel")) return;
-            Directory.CreateDirectory(Folder);
-            meshFolder=Folder+"/Meshes";
-            if (AssetDatabase.IsValidFolder(meshFolder))
-                AssetDatabase.DeleteAsset(meshFolder);
+            // Сохранённые сцены могут ссылаться на сетки предыдущей сборки.
+            Directory.CreateDirectory(Materials);
+            meshFolder = AssetDatabase.GenerateUniqueAssetPath(Folder + "/Meshes/Test");
             Directory.CreateDirectory(meshFolder);
-            AssetDatabase.Refresh(); meshIndex=0;
+            AssetDatabase.Refresh();
             wall=MaterialAsset("Wall",new Color(.48f,.51f,.54f)); floor=MaterialAsset("Floor",new Color(.3f,.34f,.37f)); accent=MaterialAsset("Gate",new Color(.9f,.46f,.12f));
             root=Group(RootName+"_BUILDING",null);
             try
@@ -87,7 +87,6 @@ namespace StationGreybox.Editor
                 Vertical(rooms); Restricted(rooms.Single(r=>r.id=="05").parent);
                 var light=Group("Greybox_WorkLight",root).gameObject.AddComponent<Light>(); light.type=LightType.Directional; light.intensity=1.2f; light.transform.rotation=Quaternion.Euler(50,-30,0);
                 root.name=RootName;
-                DeleteStaleMeshFolders();
                 Undo.RegisterCreatedObjectUndo(root.gameObject,"Generate station greybox");
                 if(old.Length==1) Undo.DestroyObjectImmediate(old[0]);
                 EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene()); AssetDatabase.SaveAssets();
@@ -96,19 +95,10 @@ namespace StationGreybox.Editor
             }
             catch { UnityEngine.Object.DestroyImmediate(root.gameObject); throw; }
         }
-        static void DeleteStaleMeshFolders()
-        {
-            string full = System.IO.Path.GetFullPath(Folder);
-            if (!Directory.Exists(full))
-                return;
-
-            foreach (string dir in Directory.GetDirectories(full, "Meshes_*"))
-                AssetDatabase.DeleteAsset(Folder + "/" + System.IO.Path.GetFileName(dir));
-        }
         static List<Region> ReadRegions(JToken a) => a.Select(x=>new Region{id=(string)x["id"],name=(string)x["name"],p=Polygon(x["polygon_xy"])}).ToList();
         static Material MaterialAsset(string name,Color color)
         {
-            string path=Folder+"/"+name+".mat"; var m=AssetDatabase.LoadAssetAtPath<Material>(path); if(m!=null)return m;
+            string path=Materials+"/"+name+".mat"; var m=AssetDatabase.LoadAssetAtPath<Material>(path); if(m!=null)return m;
             m=new Material(Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard")); m.color=color; AssetDatabase.CreateAsset(m,path); return m;
         }
         static GameObject Box(string name,Vector3 position,Vector3 scale,Transform parent,Material m)
@@ -200,7 +190,11 @@ namespace StationGreybox.Editor
             // Две стороны делят вершины. Без явной нормали они гасят друг друга.
             var normal=Vector3.Cross(vertices[indices[1]]-vertices[indices[0]],vertices[indices[2]]-vertices[indices[0]]).normalized;
             mesh.normals=Enumerable.Repeat(normal,vertices.Length).ToArray();mesh.RecalculateBounds();
-            AssetDatabase.CreateAsset(mesh,meshFolder+"/"+(meshIndex++).ToString("D4")+".asset");
+            string prefix = name is "Floor" or "Ceiling"
+                ? string.Join("_", parent.name.Split('_').Take(2)) + "_"
+                : string.Empty;
+            string assetPath = AssetDatabase.GenerateUniqueAssetPath($"{meshFolder}/{prefix}{name}.asset");
+            AssetDatabase.CreateAsset(mesh, assetPath);
             var g=Group(name,parent).gameObject;g.AddComponent<MeshFilter>().sharedMesh=mesh;g.AddComponent<MeshRenderer>().sharedMaterial=mat;g.AddComponent<MeshCollider>().sharedMesh=mesh;return g;
         }
         static List<Vector2> RectPoly(Rect r) => new List<Vector2>{new Vector2(r.xMin,r.yMin),new Vector2(r.xMax,r.yMin),new Vector2(r.xMax,r.yMax),new Vector2(r.xMin,r.yMax)};
@@ -289,7 +283,8 @@ namespace StationGreybox.Editor
                 }
             }
             string report=$"{(gaps.Count==0?"PASS":"FAIL")} Corridor exterior perimeter: {checkedPoints} samples, {gaps.Count} unprotected edges.\n"+string.Join("\n",gaps);
-            File.WriteAllText(Folder+"/PerimeterValidation.txt",report);AssetDatabase.Refresh();
+            Directory.CreateDirectory(Reports);
+            File.WriteAllText(Reports + "/PerimeterValidation.txt", report);
             if(gaps.Count>0)throw new InvalidOperationException(report);Debug.Log(report);
         }
         [MenuItem("Tools/Station/Toggle G1")]
@@ -343,8 +338,10 @@ namespace StationGreybox.Editor
                 }
                 report.Add($"{(good?"PASS":"FAIL")} ramp={ramp.Item1} ground and capsule clearance, 101 samples");
             }
-            File.WriteAllLines(Folder+"/Validation.txt",report);AssetDatabase.Refresh();Debug.Log(string.Join("\n",report));
-            if(report.Any(x=>x.StartsWith("FAIL")))throw new InvalidOperationException("Station route validation failed; see Validation.txt.");
+            Directory.CreateDirectory(Reports);
+            File.WriteAllLines(Reports + "/Validation.txt", report);
+            Debug.Log(string.Join("\n",report));
+            if(report.Any(x=>x.StartsWith("FAIL")))throw new InvalidOperationException($"Station route validation failed; see {Reports}/Validation.txt.");
         }
     }
 }

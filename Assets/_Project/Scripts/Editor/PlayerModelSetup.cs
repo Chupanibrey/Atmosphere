@@ -5,7 +5,8 @@ using UnityEngine;
 
 public static class PlayerModelSetup
 {
-    const string ModelPath = "Assets/_Project/Models/casual-male-3d-character-t-pose/source/model.fbx";
+    const string ModelFolder = "Assets/_Project/Models/Player";
+    const string ModelPath = ModelFolder + "/source/model.fbx";
     const string IdlePath = "Assets/_Project/Animations/Player/Idle/Idle.fbx";
     const string WalkPath = "Assets/_Project/Animations/Player/Walk/Walking.fbx";
     const string WalkBackPath = "Assets/_Project/Animations/Player/Walk/Walk Backwards.fbx";
@@ -1253,10 +1254,9 @@ public static class PlayerModelSetup
 
     public static string AssignTextures()
     {
-        const string root = "Assets/_Project/Models/casual-male-3d-character-t-pose";
-        const string folder = root + "/materials";
+        const string folder = ModelFolder + "/materials";
         if (!AssetDatabase.IsValidFolder(folder))
-            AssetDatabase.CreateFolder(root, "materials");
+            AssetDatabase.CreateFolder(ModelFolder, "materials");
 
         var shader = Shader.Find("Universal Render Pipeline/Lit");
         if (shader == null)
@@ -1280,7 +1280,7 @@ public static class PlayerModelSetup
 
     static void Bind(ModelImporter importer, string folder, Shader shader, string materialName, string colorFile, string normalFile, bool cutout)
     {
-        const string textures = "Assets/_Project/Models/casual-male-3d-character-t-pose/textures/";
+        const string textures = ModelFolder + "/textures/";
         var normalPath = textures + normalFile;
         var normalImporter = (TextureImporter)AssetImporter.GetAtPath(normalPath);
         if (normalImporter != null && normalImporter.textureType != TextureImporterType.NormalMap)
