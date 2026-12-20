@@ -248,14 +248,29 @@ public class GrabbableObject : MonoBehaviour
         if (axis.sqrMagnitude < 0.0001f)
             return;
 
+        // Момент считаем в осях инерции. У бумаги и карандаша инерция крошечная:
+        // прежние 80 Н·м/рад и пол гашения 0.02 разгоняли их быстрее шага физики.
+        Quaternion inertiaSpace = body.rotation * body.inertiaTensorRotation;
+        Vector3 localError = Quaternion.Inverse(inertiaSpace) * (axis.normalized * (angle * Mathf.Deg2Rad));
+        Vector3 localOmega = Quaternion.Inverse(inertiaSpace) * body.angularVelocity;
         Vector3 inertia = body.inertiaTensor;
-        float largest = Mathf.Max(inertia.x, Mathf.Max(inertia.y, inertia.z));
-        const float stiffness = 80f;
-        float damper = 2.2f * Mathf.Sqrt(stiffness * Mathf.Max(largest, 0.02f));
-        float rad = angle * Mathf.Deg2Rad;
-        // Force, не Acceleration: иначе бочку крутит так же легко, как коробку
-        Vector3 spring = axis.normalized * Mathf.Clamp(rad * stiffness, -45f, 45f);
-        body.AddTorque(spring - body.angularVelocity * damper, ForceMode.Force);
+        Vector3 localTorque = Vector3.zero;
+        float step = Mathf.Max(Time.fixedDeltaTime, 0.001f);
+        const float heavyStiffness = 80f;
+        const float maxOmega = 18f;
+        for (int i = 0; i < 3; i++)
+        {
+            float axisInertia = Mathf.Max(inertia[i], 0.00001f);
+            float stiffness = Mathf.Min(heavyStiffness, axisInertia * maxOmega * maxOmega);
+            float damper = 2.2f * Mathf.Sqrt(stiffness * axisInertia);
+            damper = Mathf.Min(damper, 0.5f * axisInertia / step);
+            float torque = localError[i] * stiffness - localOmega[i] * damper;
+            float limit = Mathf.Min(45f, axisInertia * 60f);
+            localTorque[i] = Mathf.Clamp(torque, -limit, limit);
+        }
+
+        // Force, не Acceleration: тяжёлое на жёсткой оси всё ещё сопротивляется сильнее лёгкого
+        body.AddTorque(inertiaSpace * localTorque, ForceMode.Force);
     }
 
     void ApplyBody()
