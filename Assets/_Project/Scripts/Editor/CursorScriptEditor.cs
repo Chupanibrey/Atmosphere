@@ -144,8 +144,8 @@ public class CursorScriptEditor : IExternalCodeEditor
 
     static IGenerator GetSdkGenerator()
     {
-        // В пакете enum закрыт. 1 у них это SDK-генератор, тот же что у VS Code.
         var assembly = typeof(VisualStudioEditor).Assembly;
+        // enum в пакете internal, 1 у них SDK-генератор, как у VS Code
         var factory = assembly.GetType("Microsoft.Unity.VisualStudio.Editor.GeneratorFactory");
         var styleType = assembly.GetType("Microsoft.Unity.VisualStudio.Editor.GeneratorStyle");
         if (factory == null || styleType == null)

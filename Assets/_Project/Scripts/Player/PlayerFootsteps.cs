@@ -34,6 +34,9 @@ public class PlayerFootsteps : MonoBehaviour
 
     void Awake()
     {
+        int ignoreRay = LayerMask.NameToLayer("Ignore Raycast");
+        if (ignoreRay >= 0)
+            groundMask &= ~(1 << ignoreRay);
         _player = GetComponent<PlayerController>();
         _body = GetComponent<PlayerBody>();
         _bob = GetComponent<PlayerHeadBob>();
@@ -66,7 +69,7 @@ public class PlayerFootsteps : MonoBehaviour
         if (_wasGrounded && !grounded)
             _airStartY = _lastY;
 
-        // Вверх ступенька за один кадр. Вниз это уже приземление, не второй шаг.
+        // вверх за кадр — ступенька. вниз в этом же диапазоне уже приземление, не второй шаг
         if (grounded && rise >= 0.1f && rise <= 0.45f)
             PlayStair();
 
@@ -75,12 +78,12 @@ public class PlayerFootsteps : MonoBehaviour
         TrackClip();
     }
 
-    // Два удара на цикл клипа: в начале и в середине. Скорость клипа сама задаёт темп.
+    // 0.02 и 0.52 — постановка стоп в этом клипе. темп задаёт animator.speed
     void TrackClip()
     {
         if (_animator == null)
             _animator = GetComponentInChildren<Animator>();
-        if (_animator == null || !_player.IsGrounded || _player.PlanarSpeed <= 0.2f || Time.time < _blockBobStep)
+        if (_animator == null || !_player.IsGrounded || _player.PlanarSpeed <= 0.05f || Time.time < _blockBobStep)
         {
             _hasStepPhase = false;
             return;

@@ -72,7 +72,7 @@ public class GrabbableObject : MonoBehaviour
 
         Vector3 local = body.transform.InverseTransformPoint(worldPoint);
         float mass = Mathf.Max(body.mass, 0.1f);
-        // Одно гашение на любую массу: чуть выше критического, чтобы не звенело.
+        // чуть выше критического, одна формула на любую массу, иначе хват звенит
         float damper = 1.3f * 2f * Mathf.Sqrt(spring * mass);
 
         var joint = gameObject.AddComponent<ConfigurableJoint>();
@@ -97,12 +97,42 @@ public class GrabbableObject : MonoBehaviour
         joint.xDrive = drive;
         joint.yDrive = drive;
         joint.zDrive = drive;
+        HoldWrist(joint, anchor, true);
 
         _joints[_grips] = joint;
         _locals[_grips] = local;
         _gripAnchors[_grips] = anchor;
         _grips++;
+        SyncCarrierCollision();
         return true;
+    }
+
+    public void SetWrist(bool held)
+    {
+        for (int i = 0; i < _grips; i++)
+        {
+            if (_joints[i] != null)
+                HoldWrist(_joints[i], _gripAnchors[i], held);
+        }
+    }
+
+    void HoldWrist(ConfigurableJoint joint, Rigidbody anchor, bool held)
+    {
+        if (!held || anchor == null)
+        {
+            joint.slerpDrive = new JointDrive { maximumForce = 0f };
+            return;
+        }
+
+        // кисть держит поворот с пределом момента. рывок не раскручивает лёгкую коробку
+        joint.rotationDriveMode = RotationDriveMode.Slerp;
+        joint.targetRotation = Quaternion.Inverse(anchor.rotation) * body.rotation;
+        joint.slerpDrive = new JointDrive
+        {
+            positionSpring = 18f,
+            positionDamper = 4f,
+            maximumForce = 7f
+        };
     }
 
     public void SetGripForce(Rigidbody anchor, float force)
@@ -147,6 +177,7 @@ public class GrabbableObject : MonoBehaviour
         if (_grips < 2)
             EndSteady();
 
+        SyncCarrierCollision();
         if (body != null)
             body.WakeUp();
     }
@@ -164,8 +195,28 @@ public class GrabbableObject : MonoBehaviour
 
         _grips = 0;
         EndSteady();
+        SyncCarrierCollision();
         if (body != null)
             body.WakeUp();
+    }
+
+    void SyncCarrierCollision()
+    {
+        if (body == null)
+            return;
+
+        // лёгкое в руках не стопорит шаг. тяжёлое остаётся твёрдым
+        bool ignore = _grips > 0 && body.mass * 4.905f <= 90f;
+        CharacterController[] players = Object.FindObjectsByType<CharacterController>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        Collider[] shapes = GetComponentsInChildren<Collider>();
+        for (int p = 0; p < players.Length; p++)
+        {
+            for (int c = 0; c < shapes.Length; c++)
+            {
+                if (players[p] != null && shapes[c] != null)
+                    Physics.IgnoreCollision(players[p], shapes[c], ignore);
+            }
+        }
     }
 
     public void BeginSteady(Quaternion cameraRotation)
@@ -173,10 +224,8 @@ public class GrabbableObject : MonoBehaviour
         if (body == null)
             return;
 
-        // Две руки держат взятый наклон относительно камеры, коробка не качается.
         _steadyLocal = Quaternion.Inverse(cameraRotation) * body.rotation;
         _steady = true;
-        body.angularDamping = 8f;
     }
 
     public void EndSteady()
@@ -199,9 +248,14 @@ public class GrabbableObject : MonoBehaviour
         if (axis.sqrMagnitude < 0.0001f)
             return;
 
+        Vector3 inertia = body.inertiaTensor;
+        float largest = Mathf.Max(inertia.x, Mathf.Max(inertia.y, inertia.z));
+        const float stiffness = 80f;
+        float damper = 2.2f * Mathf.Sqrt(stiffness * Mathf.Max(largest, 0.02f));
         float rad = angle * Mathf.Deg2Rad;
-        Vector3 torque = axis.normalized * (rad * 28f) - body.angularVelocity * 10f;
-        body.AddTorque(torque, ForceMode.Acceleration);
+        // Force, не Acceleration: иначе бочку крутит так же легко, как коробку
+        Vector3 spring = axis.normalized * Mathf.Clamp(rad * stiffness, -45f, 45f);
+        body.AddTorque(spring - body.angularVelocity * damper, ForceMode.Force);
     }
 
     void ApplyBody()

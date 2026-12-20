@@ -12,6 +12,7 @@ static class PlayerActions
     public static InputAction Crouch { get; private set; }
     public static InputAction Lean { get; private set; }
     public static InputAction Grab { get; private set; }
+    public static InputAction Interact { get; private set; }
 
     public static void Ensure()
     {
@@ -32,7 +33,7 @@ static class PlayerActions
         Sprint = actions.FindAction("Player/Sprint", false);
         Crouch = actions.FindAction("Player/Crouch", false);
         Lean = actions.FindAction("Player/Lean", false);
-        // ЛКМ в общем ассете называется Attack. Стрельбы нет, это захват.
         Grab = actions.FindAction("Player/Attack", false);
+        Interact = actions.FindAction("Player/Interact", false);
     }
 }

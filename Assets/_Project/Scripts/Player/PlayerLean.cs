@@ -248,7 +248,7 @@ public class PlayerLean : MonoBehaviour
             delta / dist,
             _hits,
             dist,
-            settings.obstructionMask,
+            settings.obstructionMask & ~LayerMask.GetMask("Ignore Raycast"),
             QueryTriggerInteraction.Ignore);
 
         for (int i = 0; i < count; i++)

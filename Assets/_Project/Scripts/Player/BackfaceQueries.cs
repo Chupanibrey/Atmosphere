@@ -1,7 +1,6 @@
 using System;
 using UnityEngine;
 
-// У серых стен полигон с одной стороны, обычный луч их не видит.
 readonly struct BackfaceQueries : IDisposable
 {
     readonly bool _previous;
@@ -14,6 +13,7 @@ readonly struct BackfaceQueries : IDisposable
     public static BackfaceQueries Begin()
     {
         bool previous = Physics.queriesHitBackfaces;
+        // серые стены односторонние, обычный луч их не видит
         Physics.queriesHitBackfaces = true;
         return new BackfaceQueries(previous);
     }

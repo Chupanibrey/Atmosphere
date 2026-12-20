@@ -171,8 +171,8 @@ public class PlayerHeadBob : MonoBehaviour
         float previousPhase = _bobPhase;
         if (_bobWeight > 0.01f)
         {
-            // stepsPerSecond это частота шага, не метры в секунду.
             float speedRatio = Mathf.Clamp(speed / gaitSpeed, 0f, 1.25f);
+            // stepsPerSecond — частота шага, не метры в секунду
             _bobPhase += profile.stepsPerSecond * Mathf.PI * speedRatio * dt;
             NotifyStep(previousPhase, _bobPhase);
         }
@@ -202,9 +202,10 @@ public class PlayerHeadBob : MonoBehaviour
 
     void NotifyStep(float previousPhase, float phase)
     {
-        // Шаг только в нижней точке качки. Пока вес маленький, это ещё не шаг.
         if (_bobWeight <= 0.25f || Stepped == null)
             return;
+
+        // нижняя точка качки, не ноль фазы. пока вес маленький, это ещё не шаг
 
         const float trough = Mathf.PI * 0.75f;
         int before = Mathf.FloorToInt((previousPhase - trough) / Mathf.PI);
@@ -227,7 +228,7 @@ public class PlayerHeadBob : MonoBehaviour
     {
         float side = Mathf.Sin(phase);
         float absSide = side < 0f ? -side : side;
-        float vertical = Mathf.Sin(phase * 2f); // два шага на цикл
+        float vertical = Mathf.Sin(phase * 2f); // два провала на цикл шага
         offset = new Vector3(side * profile.horizontal, vertical * profile.vertical, -absSide * profile.forward);
         euler = new Vector3(-absSide * profile.pitch, side * profile.yaw, -side * profile.roll);
     }

@@ -2,21 +2,18 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
-// Луч из центра камеры. Предмет висит на пружине и сохраняет вес.
 [DefaultExecutionOrder(210)]
 public class PlayerInteraction : PlayerAbility
 {
     [SerializeField] float reach = 2.4f;
     [SerializeField] float minHoldDistance = 0.85f;
     [SerializeField] float maxHoldDistance = 2.2f;
-    [Tooltip("За сколько секунд точка догоняет взгляд.")]
-    [SerializeField] float anchorSmooth = 0.16f;
     [Tooltip("Дальше этого зазора от камеры хват отпускает предмет, м.")]
     [SerializeField] float breakDistance = 3.2f;
     [Tooltip("Ближе этого вторая рука не берёт ту же коробку, м.")]
     [SerializeField] float minGripSeparation = 0.12f;
     [Tooltip("Жёсткость руки, Н/м. Одна на все предметы.")]
-    [SerializeField] float handSpring = 700f;
+    [SerializeField] float handSpring = 500f;
     [Tooltip("Сколько кг поднимает одна рука.")]
     [SerializeField] float oneHandLift = 30f;
     [Tooltip("Сколько кг поднимают две руки вместе.")]
@@ -26,18 +23,23 @@ public class PlayerInteraction : PlayerAbility
 
     Camera _camera;
     InputAction _grab;
+    InputAction _interact;
+    Door _door;
+    Vector3 _doorLocal;
+    Door _doorHover;
+    Vector3 _doorHoverPoint;
     GrabbableObject _looking;
     Vector3 _lookPoint;
     GrabbableObject _held;
     float _holdDistance;
     int _rayMask;
     Rigidbody _anchor;
-    Vector3 _anchorPos;
-    Vector3 _anchorVelocity;
+    Rigidbody _anchorTarget;
+    ConfigurableJoint _anchorJoint;
     GrabbableObject _second;
     Rigidbody _secondAnchor;
-    Vector3 _secondPos;
-    Vector3 _secondVelocity;
+    Rigidbody _secondTarget;
+    ConfigurableJoint _secondJoint;
     float _secondDistance;
     bool _pairLocked;
     Vector3 _firstLocal;
@@ -65,8 +67,12 @@ public class PlayerInteraction : PlayerAbility
     {
         if (_anchor != null)
             Destroy(_anchor.gameObject);
+        if (_anchorTarget != null)
+            Destroy(_anchorTarget.gameObject);
         if (_secondAnchor != null)
             Destroy(_secondAnchor.gameObject);
+        if (_secondTarget != null)
+            Destroy(_secondTarget.gameObject);
     }
 
     void OnEnable()
@@ -74,12 +80,15 @@ public class PlayerInteraction : PlayerAbility
         PlayerActions.Ensure();
         _grab = PlayerActions.Grab;
         _grab?.Enable();
+        _interact = PlayerActions.Interact;
+        _interact?.Enable();
     }
 
     void OnDisable()
     {
         ReleaseSecond();
-        Release();
+        ReleaseLeft();
+        EndDoor();
         Player?.SetBurden(1f, 1f);
     }
 
@@ -95,22 +104,33 @@ public class PlayerInteraction : PlayerAbility
         bool left = ButtonHeld();
         bool right = RightHeld();
 
-        if (_held == null)
-            _looking = Look();
+        if (_door != null)
+        {
+            if (!left)
+                EndDoor();
+            else
+                DragDoor();
+        }
+        else if (_held == null && left && TryBeginDoor())
+        {
+        }
+        else
+        {
+            if (_held == null)
+                _looking = Look();
 
-        if (_held == null && _looking != null && left)
-            Begin(_looking, _lookPoint);
+            if (_held == null && _looking != null && left)
+                Begin(_looking, _lookPoint);
+        }
 
-        // Левая рука главная: отпустил её — отпускается и правая.
+        TryDoor();
+        RefreshDoorHover(left);
+
         if (_held != null && !left)
-        {
+            ReleaseLeft();
+
+        if (_second != null && !right)
             ReleaseSecond();
-            Release();
-        }
-        else if (_second != null && !right)
-        {
-            ReleaseSecond();
-        }
 
         if (_held != null && _second == null)
             AimSecond();
@@ -130,10 +150,10 @@ public class PlayerInteraction : PlayerAbility
             return;
 
         if (_held != null)
-            Follow(_anchor, ref _anchorPos, ref _anchorVelocity, _holdDistance, true);
+            Follow(_anchor, _anchorTarget, _holdDistance, true);
 
         if (_second != null)
-            Follow(_secondAnchor, ref _secondPos, ref _secondVelocity, _secondDistance, false);
+            Follow(_secondAnchor, _secondTarget, _secondDistance, false);
 
         if (_pairLocked && _held != null && _second != null && _held.Body == _second.Body)
             _held.Steady(_camera.transform.rotation);
@@ -141,15 +161,26 @@ public class PlayerInteraction : PlayerAbility
 
     void ShowHands()
     {
-        if (_held != null && _held.TryGetGrip(_anchor, out Vector3 grabbed))
+        if (_door != null)
         {
+            Vector3 grabbed = _door.transform.TransformPoint(_doorLocal);
             ShowIcon(_hand, _handRect, true, true, false);
             PlaceHand(_hand, _handRect, grabbed);
+        }
+        else if (_held != null && _held.TryGetGrip(_anchor, out Vector3 heldPoint))
+        {
+            ShowIcon(_hand, _handRect, true, true, false);
+            PlaceHand(_hand, _handRect, heldPoint);
         }
         else if (_looking != null)
         {
             ShowIcon(_hand, _handRect, true, false, false);
             PlaceHand(_hand, _handRect, _lookPoint);
+        }
+        else if (_doorHover != null)
+        {
+            ShowIcon(_hand, _handRect, true, false, false);
+            PlaceHand(_hand, _handRect, _doorHoverPoint);
         }
         else
         {
@@ -185,21 +216,10 @@ public class PlayerInteraction : PlayerAbility
             return;
         }
 
-        // Выше комфортных 20 кг на руку шаг и взгляд тяжелеют. Две руки делят тот же вес.
         float strain = load / (easyLoad * hands);
-        float move = 1f / (1f + strain);
-        float look = 1f / (1f + strain * 0.45f);
+        float move = 1f / (1f + strain * strain);
+        float look = 1f / (1f + strain * strain * 0.45f);
         Player.SetBurden(move, look);
-    }
-
-    float BurdenMove()
-    {
-        float load = HeldMass();
-        int hands = (_held != null ? 1 : 0) + (_second != null ? 1 : 0);
-        if (load <= 0.01f || hands == 0)
-            return 1f;
-
-        return 1f / (1f + load / (easyLoad * hands));
     }
 
     float HeldMass()
@@ -212,31 +232,28 @@ public class PlayerInteraction : PlayerAbility
         return mass;
     }
 
-    void Follow(Rigidbody anchor, ref Vector3 pos, ref Vector3 velocity, float distance, bool primary)
+    void Follow(Rigidbody hand, Rigidbody goal, float distance, bool primary)
     {
         Transform view = _camera.transform;
         Vector3 target = view.position + view.forward * distance;
         if (_pairLocked)
             target = view.TransformPoint(primary ? _firstLocal : _secondLocal);
 
-        float follow = Mathf.Lerp(1.2f, 3.5f, BurdenMove());
-        pos = Vector3.SmoothDamp(pos, target, ref velocity, anchorSmooth, follow, Time.fixedDeltaTime);
-        anchor.MovePosition(pos);
-
         GrabbableObject held = primary ? _held : _second;
+        if (held == null || held.Body == null || hand == null || goal == null)
+            return;
+
+        // цель — желаемая точка кисти. саму кисть и предмет двигает решатель, сила сустава ограничена
+        goal.MovePosition(target);
+
         Vector3 fromCamera = held.Position - view.position;
         if (fromCamera.sqrMagnitude <= breakDistance * breakDistance)
             return;
 
         if (primary)
-        {
-            ReleaseSecond();
-            Release();
-        }
+            ReleaseLeft();
         else
-        {
             ReleaseSecond();
-        }
     }
 
     bool ButtonHeld()
@@ -252,6 +269,88 @@ public class PlayerInteraction : PlayerAbility
     {
         Mouse mouse = Mouse.current;
         return mouse != null && mouse.rightButton.isPressed;
+    }
+
+    bool TryBeginDoor()
+    {
+        if (!TryDoorHit(out Door door, out Vector3 point))
+            return false;
+
+        _door = door;
+        _doorLocal = door.transform.InverseTransformPoint(point);
+        _doorHover = null;
+        Player?.SetControlLocked(true);
+        return true;
+    }
+
+    void DragDoor()
+    {
+        if (_door == null || Player == null)
+            return;
+
+        Vector2 look = PlayerActions.Look != null ? PlayerActions.Look.ReadValue<Vector2>() : Vector2.zero;
+        _door.Drag(look.y, transform.position);
+    }
+
+    void EndDoor()
+    {
+        if (_door == null)
+            return;
+
+        _door = null;
+        Player?.SetControlLocked(false);
+    }
+
+    bool TryDoorHit(out Door door, out Vector3 point)
+    {
+        door = null;
+        point = default;
+        if (_camera == null)
+            return false;
+
+        Transform view = _camera.transform;
+        if (!Physics.Raycast(view.position, view.forward, out RaycastHit hit, reach, _rayMask, QueryTriggerInteraction.Ignore))
+            return false;
+
+        door = hit.collider.GetComponentInParent<Door>();
+        if (door == null)
+            return false;
+
+        point = hit.point;
+        return true;
+    }
+
+    void TryDoor()
+    {
+        if (_door != null || _interact == null || !_interact.WasPressedThisFrame() || _camera == null)
+            return;
+
+        Transform view = _camera.transform;
+        if (!Physics.Raycast(view.position, view.forward, out RaycastHit hit, reach, _rayMask, QueryTriggerInteraction.Ignore))
+            return;
+
+        Door door = hit.collider.GetComponentInParent<Door>();
+        if (door != null)
+            door.Toggle();
+    }
+
+    void RefreshDoorHover(bool left)
+    {
+        if (_door != null || _held != null || left)
+        {
+            _doorHover = null;
+            return;
+        }
+
+        if (TryDoorHit(out Door hover, out Vector3 point))
+        {
+            _doorHover = hover;
+            _doorHoverPoint = point;
+        }
+        else
+        {
+            _doorHover = null;
+        }
     }
 
     bool TryGetCamera()
@@ -290,15 +389,31 @@ public class PlayerInteraction : PlayerAbility
         Transform view = _camera.transform;
         float depth = Vector3.Dot(hitPoint - view.position, view.forward);
         _holdDistance = Mathf.Clamp(depth, minHoldDistance, maxHoldDistance);
-        _anchorPos = hitPoint;
-        _anchorVelocity = Vector3.zero;
-        _anchor.position = _anchorPos;
-        if (!target.Grab(_anchor, hitPoint, handSpring, oneHandLift * 9.81f))
+        PlaceHand(_anchor, _anchorTarget, hitPoint);
+        bool same = _second != null && _second.Body == target.Body;
+        if (same && _second.TryGetGrip(_secondAnchor, out Vector3 other) &&
+            (other - hitPoint).sqrMagnitude < minGripSeparation * minGripSeparation)
             return;
+
+        float force = same ? twoHandLift * 9.81f * 0.5f : oneHandLift * 9.81f;
+        if (!target.Grab(_anchor, hitPoint, handSpring, force))
+            return;
+
+        if (same)
+        {
+            _second.SetGripForce(_secondAnchor, force);
+            SetHandForce(_anchorJoint, force);
+            SetHandForce(_secondJoint, force);
+            _second.SetWrist(false);
+            target.SetWrist(false);
+            _firstLocal = view.InverseTransformPoint(_anchor.position);
+            _secondLocal = view.InverseTransformPoint(_secondAnchor.position);
+            _pairLocked = true;
+            target.BeginSteady(view.rotation);
+        }
 
         _held = target;
         _looking = null;
-        Debug.Log("Захват: " + target.name, target);
     }
 
     void AimSecond()
@@ -319,34 +434,57 @@ public class PlayerInteraction : PlayerAbility
         Transform view = _camera.transform;
         float depth = Vector3.Dot(hitPoint - view.position, view.forward);
         _secondDistance = Mathf.Clamp(depth, minHoldDistance, maxHoldDistance);
-        _secondPos = hitPoint;
-        _secondVelocity = Vector3.zero;
-        _secondAnchor.position = _secondPos;
+        PlaceHand(_secondAnchor, _secondTarget, hitPoint);
         float share = target.Body == _held.Body ? twoHandLift * 9.81f * 0.5f : oneHandLift * 9.81f;
         if (!target.Grab(_secondAnchor, hitPoint, handSpring, share))
             return;
 
         if (target.Body == _held.Body)
+        {
             _held.SetGripForce(_anchor, share);
+            SetHandForce(_anchorJoint, share);
+            SetHandForce(_secondJoint, share);
+            _held.SetWrist(false);
+            target.SetWrist(false);
+        }
 
         _second = target;
         _secondLook = null;
         if (_held != null && target.Body == _held.Body)
         {
-            // Обе точки запоминаются относительно камеры и едут вместе с ней, не схлопываясь в один луч.
             _firstLocal = view.InverseTransformPoint(_anchor.position);
             _secondLocal = view.InverseTransformPoint(hitPoint);
             _pairLocked = true;
             target.BeginSteady(view.rotation);
         }
+    }
 
-        Debug.Log("Вторая рука: " + target.name, target);
+    void ReleaseLeft()
+    {
+        if (_held == null)
+            return;
+
+        bool same = _second != null && _held.Body == _second.Body;
+        _held.Release(_anchor);
+        if (same)
+        {
+            _second.SetGripForce(_secondAnchor, oneHandLift * 9.81f);
+            SetHandForce(_secondJoint, oneHandLift * 9.81f);
+            _second.SetWrist(true);
+        }
+
+        _pairLocked = false;
+        _held = null;
     }
 
     void ReleaseSecond()
     {
         if (_held != null)
+        {
             _held.SetGripForce(_anchor, oneHandLift * 9.81f);
+            SetHandForce(_anchorJoint, oneHandLift * 9.81f);
+            _held.SetWrist(true);
+        }
 
         if (_second != null)
             _second.Release(_secondAnchor);
@@ -360,27 +498,72 @@ public class PlayerInteraction : PlayerAbility
         _secondNear = false;
     }
 
-    void Release()
-    {
-        if (_held != null)
-            _held.Release();
-
-        _held = null;
-    }
-
     void CreateAnchor()
     {
-        var anchorObject = new GameObject("HoldAnchor");
-        anchorObject.layer = LayerMask.NameToLayer("Ignore Raycast");
-        _anchor = anchorObject.AddComponent<Rigidbody>();
-        _anchor.isKinematic = true;
-        _anchor.useGravity = false;
+        _anchor = CreateHand("HoldAnchor", out _anchorTarget, out _anchorJoint);
+        _secondAnchor = CreateHand("HoldAnchorOther", out _secondTarget, out _secondJoint);
+    }
 
-        var other = new GameObject("HoldAnchorOther");
-        other.layer = anchorObject.layer;
-        _secondAnchor = other.AddComponent<Rigidbody>();
-        _secondAnchor.isKinematic = true;
-        _secondAnchor.useGravity = false;
+    Rigidbody CreateHand(string name, out Rigidbody goal, out ConfigurableJoint joint)
+    {
+        int layer = LayerMask.NameToLayer("Ignore Raycast");
+        var goalObject = new GameObject(name + "Goal");
+        goalObject.layer = layer;
+        goal = goalObject.AddComponent<Rigidbody>();
+        goal.isKinematic = true;
+        goal.useGravity = false;
+
+        var handObject = new GameObject(name);
+        handObject.layer = layer;
+        var hand = handObject.AddComponent<Rigidbody>();
+        hand.mass = 3f;
+        hand.useGravity = false;
+        hand.linearDamping = 2.5f;
+        hand.angularDamping = 4f;
+        hand.constraints = RigidbodyConstraints.FreezeRotation;
+        hand.interpolation = RigidbodyInterpolation.Interpolate;
+        hand.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+
+        joint = handObject.AddComponent<ConfigurableJoint>();
+        joint.connectedBody = goal;
+        joint.autoConfigureConnectedAnchor = false;
+        joint.anchor = Vector3.zero;
+        joint.connectedAnchor = Vector3.zero;
+        joint.xMotion = ConfigurableJointMotion.Free;
+        joint.yMotion = ConfigurableJointMotion.Free;
+        joint.zMotion = ConfigurableJointMotion.Free;
+        joint.angularXMotion = ConfigurableJointMotion.Locked;
+        joint.angularYMotion = ConfigurableJointMotion.Locked;
+        joint.angularZMotion = ConfigurableJointMotion.Locked;
+        SetHandForce(joint, oneHandLift * 9.81f);
+        return hand;
+    }
+
+    static void PlaceHand(Rigidbody hand, Rigidbody goal, Vector3 point)
+    {
+        hand.position = point;
+        hand.linearVelocity = Vector3.zero;
+        hand.angularVelocity = Vector3.zero;
+        goal.position = point;
+    }
+
+    static void SetHandForce(ConfigurableJoint joint, float force)
+    {
+        if (joint == null)
+            return;
+
+        float mass = joint.GetComponent<Rigidbody>().mass;
+        float spring = 700f;
+        float damper = 1.2f * 2f * Mathf.Sqrt(spring * mass);
+        var drive = new JointDrive
+        {
+            positionSpring = spring,
+            positionDamper = damper,
+            maximumForce = force
+        };
+        joint.xDrive = drive;
+        joint.yDrive = drive;
+        joint.zDrive = drive;
     }
 
     void CreateCursor()

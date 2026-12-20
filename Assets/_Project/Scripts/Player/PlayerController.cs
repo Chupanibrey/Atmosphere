@@ -86,9 +86,24 @@ public class PlayerController : MonoBehaviour
     InputAction _sprintAction;
     InputAction _crouchAction;
 
+    const float StandStillSpeed = 0.05f;
+    const float BodyPush = 90f;
+
+    readonly RaycastHit[] _wallHits = new RaycastHit[8];
+    readonly Collider[] _nearby = new Collider[16];
+    readonly Rigidbody[] _sampledBodies = new Rigidbody[8];
+    readonly Vector3[] _sampledVelocity = new Vector3[8];
+    readonly Vector3[] _sampledSpin = new Vector3[8];
+    int _sampleCount;
+    Rigidbody _leanBody;
+    Vector3 _leanNormal;
+    Vector3 _leanPoint;
+    Vector3 _wishPlanar;
+
     Vector3 _velocity;
     Vector3 _horizontalVelocity;
     Vector3 _wallNormal;
+    Vector3 _planarMotion;
     bool _againstWall;
     float _stepOffset;
     Vector3 _planarForward = Vector3.forward;
@@ -106,6 +121,7 @@ public class PlayerController : MonoBehaviour
     float _landingImpactSpeed;
     float _burdenMove = 1f;
     float _burdenLook = 1f;
+    bool _burdenAllowsSprint = true;
     Vector3 _bobOffset;
     Vector3 _bobEuler;
     Vector3 _leanOffset;
@@ -116,15 +132,9 @@ public class PlayerController : MonoBehaviour
     public bool IsCrouching => _isCrouching;
     public bool IsSprinting => _isSprinting;
     public Vector3 Velocity => _velocity;
-    public float PlanarSpeed
-    {
-        get
-        {
-            float x = _velocity.x;
-            float z = _velocity.z;
-            return Mathf.Sqrt(x * x + z * z);
-        }
-    }
+    // пройденный за кадр сдвиг, не та скорость, которую хотели набрать. ниже порога считаем, что стоим: упор в стену не должен крутить шаг
+    public Vector3 PlanarMotion => _planarMotion;
+    public float PlanarSpeed => _planarMotion.magnitude;
     public float Pitch => _pitch;
     public float CameraHeightY => _cameraHeightY;
     public Vector3 CameraRestLocalPos => _cameraRestLocalPos;
@@ -133,6 +143,21 @@ public class PlayerController : MonoBehaviour
     {
         _burdenMove = Mathf.Clamp01(moveScale);
         _burdenLook = Mathf.Clamp01(lookScale);
+        // 0.5 это ровно комфортная нагрузка: strain = 1, дальше бег и прыжок выключены
+        _burdenAllowsSprint = moveScale > 0.5f;
+    }
+
+    bool _controlLocked;
+
+    public void SetControlLocked(bool locked)
+    {
+        _controlLocked = locked;
+        if (!locked)
+            return;
+
+        _horizontalVelocity = Vector3.zero;
+        _velocity.x = 0f;
+        _velocity.z = 0f;
     }
 
     public PlayerGait CurrentGait
@@ -160,14 +185,13 @@ public class PlayerController : MonoBehaviour
         }
     }
 
-    // Отрицательная: это скорость падения в момент касания пола.
     public event Action<float> Landed;
 
     public event Action Jumped;
 
     public float ConsumeLandingImpact()
     {
-        // Шаги этот вызов не делают, им хватает Landed. Иначе один удар съедается дважды.
+        // шаги слушают Landed сами. если съесть значение здесь, один удар пропадёт
         float impact = _landingImpactSpeed;
         _landingImpactSpeed = 0f;
         return impact;
@@ -194,6 +218,9 @@ public class PlayerController : MonoBehaviour
     {
         _controller = GetComponent<CharacterController>();
         _stepOffset = _controller.stepOffset;
+        int ignoreRay = LayerMask.NameToLayer("Ignore Raycast");
+        if (ignoreRay >= 0)
+            jump.groundMask &= ~(1 << ignoreRay);
         TryGetComponent(out _lean);
         TryGetComponent(out _body);
         CacheActions();
@@ -275,16 +302,25 @@ public class PlayerController : MonoBehaviour
         Vector3 euler = transform.eulerAngles;
         transform.rotation = Quaternion.Euler(0f, euler.y, 0f);
 
-        HandleLook(lookInput);
+        if (!_controlLocked)
+            HandleLook(lookInput);
         CachePlanarAxes();
         HandleCrouchInput();
         UpdateJumpBuffer();
         TickAbilities(dt);
 
+        if (_controlLocked)
+        {
+            moveInput = Vector2.zero;
+            _jumpBufferTimer = 0f;
+        }
+
+        Vector3 positionBefore = transform.position;
         if (!TryAbilityMovement(moveInput, dt))
             TickWalking(moveInput, dt);
+        RecordPlanarMotion(positionBefore, dt);
 
-        _isSprinting = _sprintAction != null && _sprintAction.IsPressed() && !_isCrouching;
+        _isSprinting = _burdenAllowsSprint && _sprintAction != null && _sprintAction.IsPressed() && !_isCrouching;
         UpdateCrouchVisuals(dt);
     }
 
@@ -294,7 +330,6 @@ public class PlayerController : MonoBehaviour
             return;
 
         Vector3 pos = _cameraRestLocalPos;
-        // В приседе формула капсулы сажает камеру слишком низко, берём глаза модели.
         if (_body != null && _body.TryGetEyeLocal(out Vector3 eye))
             pos = eye;
         else
@@ -395,7 +430,7 @@ public class PlayerController : MonoBehaviour
     void TickWalking(Vector2 moveInput, float dt)
     {
         bool wasGrounded = _grounded;
-        float fallSpeed = _velocity.y; // до Move: после приземления вертикаль уже обнулена
+        float fallSpeed = _velocity.y; // после Move приземление уже обнуляет вертикаль
         _coyoteTimer = _grounded ? jump.coyoteTime : _coyoteTimer - dt;
 
         UpdateCrouchState();
@@ -404,8 +439,8 @@ public class PlayerController : MonoBehaviour
         Vector3 wishDir = GetWorldMoveDirection(moveInput);
         float control = _grounded ? 1f : move.airControl;
         Vector3 targetHorizontal = wishDir * targetSpeed;
+        _wishPlanar = targetHorizontal;
 
-        // Прошлый кадр уже упёрся в стену: не разгоняемся в неё снова.
         if (_againstWall && wishDir.sqrMagnitude > 0.0001f && Vector3.Dot(wishDir, _wallNormal) < -0.15f)
         {
             targetHorizontal = Vector3.ProjectOnPlane(targetHorizontal, _wallNormal);
@@ -420,13 +455,13 @@ public class PlayerController : MonoBehaviour
         float rate = scale < 0.99f || slowing ? move.deceleration : move.acceleration;
         _horizontalVelocity = Vector3.MoveTowards(_horizontalVelocity, targetHorizontal, rate * control * dt);
 
-        if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && !_isCrouching)
+        if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && !_isCrouching && _burdenAllowsSprint)
         {
             PerformJump();
         }
         else if (_grounded)
         {
-            _velocity.y = jump.groundedStick; // лёгкое вдавливание, чтобы не дребезжать на плоскости
+            _velocity.y = jump.groundedStick;
         }
         else
         {
@@ -436,10 +471,13 @@ public class PlayerController : MonoBehaviour
         _velocity.x = _horizontalVelocity.x;
         _velocity.z = _horizontalVelocity.z;
 
-        // Стена выше ступеньки. Иначе капсула лезет вверх и падает обратно — игрок дрыгается.
         _againstWall = false;
-        bool solidWall = wishDir.sqrMagnitude > 0.0001f && WallAboveStep(wishDir);
+        Vector3 rayNormal = Vector3.zero;
+        bool solidWall = wishDir.sqrMagnitude > 0.0001f && TryWallAboveStep(wishDir, out rayNormal);
+        if (solidWall)
+            StripIntoWall(rayNormal);
         _controller.stepOffset = solidWall ? 0f : _stepOffset;
+        RememberDynamic();
         CollisionFlags flags = _controller.Move(_velocity * dt);
         _controller.stepOffset = _stepOffset;
         if (_againstWall)
@@ -453,7 +491,7 @@ public class PlayerController : MonoBehaviour
             Landed?.Invoke(fallSpeed);
         }
 
-        // groundedStick тут −8. Если унести его в падение, короткая ступенька звучит как удар.
+        // groundedStick отрицательный. если оставить его как падение, короткая ступенька звучит как удар
         if (wasGrounded && !_grounded && _velocity.y < 0f)
             _velocity.y = 0f;
 
@@ -461,10 +499,32 @@ public class PlayerController : MonoBehaviour
             _velocity.y = 0f;
     }
 
+    void FixedUpdate()
+    {
+        if (_leanBody == null)
+            return;
+
+        if (_wishPlanar.sqrMagnitude < 0.04f || Vector3.Dot(_wishPlanar, _leanNormal) >= -0.15f || !Touching(_leanBody))
+        {
+            _leanBody = null;
+            return;
+        }
+
+        // одна и та же сила веса. дверь, коробка и бочка дальше сами решают контакт
+        _leanBody.AddForceAtPosition(-_leanNormal * BodyPush, _leanPoint, ForceMode.Force);
+    }
+
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
-        if (hit.normal.y > 0.25f)
+        Rigidbody body = hit.collider.attachedRigidbody;
+        bool dynamic = body != null && !body.isKinematic;
+        if (hit.normal.y > 0.45f)
+        {
+            // сверху коробка — пол. удар контроллера в неё не пишем, иначе её выбивает из-под ног
+            if (dynamic)
+                RestoreDynamic(body);
             return;
+        }
 
         Vector3 normal = hit.normal;
         normal.y = 0f;
@@ -472,6 +532,14 @@ public class PlayerController : MonoBehaviour
             return;
 
         normal.Normalize();
+        if (dynamic && Vector3.Dot(_wishPlanar, normal) < -0.15f)
+        {
+            RestoreDynamic(body);
+            _leanBody = body;
+            _leanNormal = normal;
+            _leanPoint = hit.point;
+        }
+
         if (!_againstWall || Vector3.Dot(_horizontalVelocity, normal) < Vector3.Dot(_horizontalVelocity, _wallNormal))
         {
             _wallNormal = normal;
@@ -481,27 +549,147 @@ public class PlayerController : MonoBehaviour
 
     void StopIntoWall()
     {
-        float intoWall = Vector3.Dot(_horizontalVelocity, _wallNormal);
+        StripIntoWall(_wallNormal);
+    }
+
+    void StripIntoWall(Vector3 normal)
+    {
+        float intoWall = Vector3.Dot(_horizontalVelocity, normal);
         if (intoWall >= 0f)
             return;
 
-        _horizontalVelocity -= _wallNormal * intoWall;
+        _horizontalVelocity -= normal * intoWall;
         _velocity.x = _horizontalVelocity.x;
         _velocity.z = _horizontalVelocity.z;
     }
 
-    bool WallAboveStep(Vector3 direction)
+    bool TryWallAboveStep(Vector3 direction, out Vector3 normal)
     {
+        normal = default;
         float length = direction.magnitude;
         if (length < 0.0001f)
             return false;
 
         Vector3 origin = transform.position + Vector3.up * (_stepOffset + _controller.skinWidth + 0.05f);
-        if (!Physics.Raycast(origin, direction / length, out RaycastHit hit, _controller.radius + 0.12f, jump.groundMask, QueryTriggerInteraction.Ignore))
-            return false;
+        int count = Physics.RaycastNonAlloc(origin, direction / length, _wallHits, _controller.radius + 0.12f, jump.groundMask, QueryTriggerInteraction.Ignore);
+        float nearest = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = _wallHits[i];
+            Transform obstacle = hit.transform;
+            if (obstacle == transform || obstacle.IsChildOf(transform))
+                continue;
 
-        Transform obstacle = hit.transform;
-        return obstacle != transform && !obstacle.IsChildOf(transform);
+            if (hit.collider.GetComponentInParent<Door>() != null)
+                continue;
+
+            if (hit.collider.GetComponentInParent<GrabbableObject>() != null)
+                continue;
+
+            if (hit.distance >= nearest)
+                continue;
+
+            Vector3 flat = hit.normal;
+            flat.y = 0f;
+            if (flat.sqrMagnitude < 0.0001f)
+                continue;
+
+            nearest = hit.distance;
+            normal = flat.normalized;
+            found = true;
+        }
+
+        return found;
+    }
+
+    void RememberDynamic()
+    {
+        _sampleCount = 0;
+        Vector3 center = transform.position + _controller.center;
+        float half = Mathf.Max(0.01f, _controller.height * 0.5f - _controller.radius);
+        int count = Physics.OverlapCapsuleNonAlloc(
+            center + Vector3.up * half,
+            center - Vector3.up * half,
+            _controller.radius + 0.35f,
+            _nearby,
+            jump.groundMask,
+            QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < count; i++)
+        {
+            Rigidbody prop = _nearby[i].attachedRigidbody;
+            if (prop == null || prop.isKinematic || _sampleCount >= _sampledBodies.Length)
+                continue;
+
+            bool seen = false;
+            for (int s = 0; s < _sampleCount; s++)
+            {
+                if (_sampledBodies[s] != prop)
+                    continue;
+
+                seen = true;
+                break;
+            }
+
+            if (seen)
+                continue;
+
+            _sampledBodies[_sampleCount] = prop;
+            _sampledVelocity[_sampleCount] = prop.linearVelocity;
+            _sampledSpin[_sampleCount] = prop.angularVelocity;
+            _sampleCount++;
+        }
+    }
+
+    void RestoreDynamic(Rigidbody prop)
+    {
+        for (int i = 0; i < _sampleCount; i++)
+        {
+            if (_sampledBodies[i] != prop)
+                continue;
+
+            prop.linearVelocity = _sampledVelocity[i];
+            prop.angularVelocity = _sampledSpin[i];
+            return;
+        }
+    }
+
+    bool Touching(Rigidbody prop)
+    {
+        Vector3 center = transform.position + _controller.center;
+        float half = Mathf.Max(0.01f, _controller.height * 0.5f - _controller.radius);
+        int count = Physics.OverlapCapsuleNonAlloc(
+            center + Vector3.up * half,
+            center - Vector3.up * half,
+            _controller.radius + _controller.skinWidth + 0.06f,
+            _nearby,
+            jump.groundMask,
+            QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < count; i++)
+        {
+            if (_nearby[i] != null && _nearby[i].attachedRigidbody == prop)
+                return true;
+        }
+
+        return false;
+    }
+
+    void RecordPlanarMotion(Vector3 positionBefore, float dt)
+    {
+        Vector3 moved = transform.position - positionBefore;
+        moved.y = 0f;
+        float movedSpeed = dt > 0.0001f ? moved.magnitude / dt : 0f;
+        float wished = Mathf.Sqrt(_velocity.x * _velocity.x + _velocity.z * _velocity.z);
+        float speed = Mathf.Min(wished, movedSpeed);
+        if (speed < StandStillSpeed || moved.sqrMagnitude < 0.0000001f)
+        {
+            _planarMotion = Vector3.zero;
+            return;
+        }
+
+        _planarMotion = moved * (speed / moved.magnitude);
     }
 
     void UpdateCrouchState()
@@ -536,7 +724,7 @@ public class PlayerController : MonoBehaviour
         if (moveInput.sqrMagnitude < 0.0001f)
             return 0f;
 
-        bool sprinting = _sprintAction != null && _sprintAction.IsPressed() && !_isCrouching && moveInput.y > 0.1f;
+        bool sprinting = _burdenAllowsSprint && _sprintAction != null && _sprintAction.IsPressed() && !_isCrouching && moveInput.y > 0.1f;
         if (_isCrouching)
             return move.crouchSpeed;
         return sprinting ? move.sprintSpeed : move.walkSpeed;
@@ -605,8 +793,7 @@ public class PlayerController : MonoBehaviour
         if (!found)
             return;
 
-        // Свой коллайдер ближе пола, без фильтра игрок улетает на высоту капсулы.
-        // skinWidth потом всё равно приподнимает, поэтому сажаем ниже на этот зазор.
+        // без фильтра луч попадает в свою капсулу, и игрока подбрасывает на её высоту. skinWidth потом приподнимает, поэтому сажаем ниже на этот зазор
         float delta = groundY - _controller.skinWidth - bottom.y;
         if (Mathf.Abs(delta) > 0.001f)
             transform.position += Vector3.up * delta;
@@ -617,7 +804,8 @@ public class PlayerController : MonoBehaviour
         _jumpBufferTimer = 0f;
         _coyoteTimer = 0f;
         _grounded = false;
-        _velocity.y = Mathf.Sqrt(jump.height * -2f * jump.gravity); // из высоты, не «сила прыжка»
+        float height = jump.height * _burdenMove;
+        _velocity.y = Mathf.Sqrt(height * -2f * jump.gravity);
         Jumped?.Invoke();
     }
 

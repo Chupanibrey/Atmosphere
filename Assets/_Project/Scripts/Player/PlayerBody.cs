@@ -108,6 +108,8 @@ public class PlayerBody : MonoBehaviour
     void OnDisable()
     {
         _player.Jumped -= OnJumped;
+        if (_animator != null)
+            _animator.speed = 1f;
     }
 
     void OnDestroy()
@@ -163,6 +165,15 @@ public class PlayerBody : MonoBehaviour
             _animator.SetFloat(PlayerAnim.RateHash, 1f);
         _rateSent = rate;
 
+        // иначе медленный шаг либо молчит, либо клип крутится как обычная ходьба и шаг звучит втрое чаще
+        float pace = 1f;
+        if (_player.IsGrounded && planar > 0.05f)
+        {
+            float gait = Mathf.Max(0.2f, _player.CurrentGaitSpeed);
+            pace = Mathf.Clamp(planar / gait, 0.08f, 1.15f);
+        }
+        _animator.speed = pace;
+
         bool back = WantsBack(crouching);
         if (back != _backSent)
         {
@@ -179,14 +190,13 @@ public class PlayerBody : MonoBehaviour
         if (crouching || !_player.IsGrounded)
             return false;
 
-        Vector3 velocity = _player.Velocity;
-        velocity.y = 0f;
-        float speed = velocity.magnitude;
+        Vector3 motion = _player.PlanarMotion;
+        float speed = motion.magnitude;
         if (speed < 0.2f)
             return false;
 
         // Назад отдельный клип, корпус туда не крутим.
-        return Vector3.Dot(velocity / speed, transform.forward) < -0.2f;
+        return Vector3.Dot(motion / speed, transform.forward) < -0.2f;
     }
 
     void OnJumped()
@@ -213,7 +223,7 @@ public class PlayerBody : MonoBehaviour
             _airTime = 0f;
         else
             _airTime += Time.deltaTime;
-
+        // мелкая ступенька не падение
         // Мелкая ступенька не падение.
         bool falling = _airTime > FallDelay && _player.Velocity.y < -FallDropSpeed;
         if (falling)
@@ -277,7 +287,7 @@ public class PlayerBody : MonoBehaviour
     {
         if (!_airGraph || _animator == null)
             return;
-
+        // контроллер к этому кадру уже обновил землю, в Update она ещё прошлая
         // В Update земля ещё прошлая, контроллер уже обновился.
         bool grounded = _player.IsGrounded;
         if (!grounded)
@@ -285,7 +295,7 @@ public class PlayerBody : MonoBehaviour
 
         if (_inTransition)
         {
-            // Касание пола важнее того, что клип ещё смешивается в полёт.
+            // касание пола важнее того, что клип ещё смешивается в полёт
             if (_leftGround && grounded && _nextState.shortNameHash != PlayerAnim.LandState)
             {
                 _airGraph = false;
@@ -305,7 +315,7 @@ public class PlayerBody : MonoBehaviour
             _animator.CrossFadeInFixedTime(PlayerAnim.LandState, 0.08f);
             return;
         }
-
+        // отрыв не режем. в падение только если к концу клипа всё ещё в воздухе
         // Отрыв не обрываем. В падение только если к концу клипа всё ещё в воздухе.
         if (hash == PlayerAnim.JumpHash && _currentState.normalizedTime >= 0.98f)
             _animator.CrossFadeInFixedTime(PlayerAnim.FallState, 0.1f);
@@ -352,19 +362,17 @@ public class PlayerBody : MonoBehaviour
         Vector3 position = transform.position;
         if (!_ankleCalibrated && !_player.IsCrouching && !InCrouchState())
             RememberAnkleClearance(position.y + _character.localPosition.y);
-
         // На месте пол тот же.
         if (_hasPlant && (position - _plantPosition).sqrMagnitude < 0.000001f)
             return;
 
         Vector3 origin = position + Vector3.up * 0.35f;
-        if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 2f, ~0, QueryTriggerInteraction.Ignore))
+        if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 2f, ~LayerMask.GetMask("Ignore Raycast"), QueryTriggerInteraction.Ignore))
             return;
 
         _hasPlant = true;
         _plantPosition = position;
 
-        // Подошва в нуле модели, капсула из-за skinWidth стоит выше коллайдера.
         float gap = position.y + _character.localPosition.y - hit.point.y;
         if (Mathf.Abs(gap) < 0.001f)
             return;
@@ -434,7 +442,7 @@ public class PlayerBody : MonoBehaviour
 
         Vector3 ankle = foot.position;
         Vector3 origin = new Vector3(ankle.x, transform.position.y + 0.35f, ankle.z);
-        if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 2f, ~0, QueryTriggerInteraction.Ignore))
+        if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 2f, ~LayerMask.GetMask("Ignore Raycast"), QueryTriggerInteraction.Ignore))
             return;
 
         Vector3 ground = hit.normal.y > 0.65f ? hit.normal : Vector3.up;
@@ -459,13 +467,12 @@ public class PlayerBody : MonoBehaviour
             return;
 
         float target = 0f;
-        Vector3 velocity = _player.Velocity;
-        velocity.y = 0f;
-        float speed = velocity.magnitude;
+        Vector3 motion = _player.PlanarMotion;
+        float speed = motion.magnitude;
         bool steer = !_player.IsCrouching && _player.IsGrounded && !AirPose();
         if (steer && speed > 0.2f)
         {
-            Vector3 direction = velocity / speed;
+            Vector3 direction = motion / speed;
             // Шаг назад уже смотрит в -forward, доворачиваем его, а не разворачиваем корпус.
             Vector3 facing = Vector3.Dot(direction, transform.forward) < -0.2f
                 ? -transform.forward
@@ -478,7 +485,7 @@ public class PlayerBody : MonoBehaviour
         _moveYaw = Mathf.SmoothDampAngle(_moveYaw, target, ref _moveYawVelocity, 0.1f);
         if (Mathf.Abs(_moveYaw) < 0.05f)
             return;
-
+        // грудь компенсирует поворот ног, иначе камера уезжает вместе с тазом
         // Грудь компенсирует поворот ног, иначе камера уезжает вместе с тазом.
         Vector3 pivot = transform.position;
         _hips.RotateAround(pivot, Vector3.up, _moveYaw);
@@ -523,7 +530,7 @@ public class PlayerBody : MonoBehaviour
         }
 
         _hips.RotateAround(transform.position, transform.forward, bend);
-
+        // таз уже сдвинут, стопы оставляем на месте, иначе подошва уходит в пол
         // Таз уехал, стопы оставляем где стояли, иначе подошва уходит в пол.
         if (_leftFoot != null)
             _leftFoot.SetPositionAndRotation(leftPos, leftRot);
@@ -591,7 +598,7 @@ public class PlayerBody : MonoBehaviour
 
         if (groundNormal.sqrMagnitude < 0.0001f)
             groundNormal = Vector3.up;
-
+        // у этой модели носок смотрит вдоль up кости, не вдоль forward
         // У этой модели носок смотрит вдоль up кости. Так пятка и носок на одной высоте.
         var solePitch = Quaternion.Euler(fit.solePitch, 0f, 0f);
         foot.rotation = Quaternion.LookRotation(groundNormal.normalized, toes.normalized) * solePitch;
@@ -660,14 +667,13 @@ public class PlayerBody : MonoBehaviour
             _animator.SetFloat(PlayerAnim.RateHash, 1f);
             BindHumanoid();
         }
-
         // Глаз в аватаре нет — сажаем камеру в голову.
         if (_leftEye == null && _rightEye == null)
             _leftEye = _head;
     }
-
     // Humanoid сначала. Имена из BindHierarchy остаются, только если аватар кость не разметил.
     void BindHumanoid()
+        // имена из BindHierarchy остаются, если аватар эту кость не отдал
     {
         if (_animator == null || !_animator.isHuman)
             return;
@@ -723,9 +729,9 @@ public class PlayerBody : MonoBehaviour
         }
     }
 #endif
-
     // В игре голову не рисуем, чтобы не лезла в камеру. В сцене и в тенях она есть.
     void IgnoreHeadLayer()
+        // голову не рисует только игровая камера. в сцене и в тенях она остаётся
     {
         int layer = LayerMask.NameToLayer(HeadLayer);
         if (layer < 0)

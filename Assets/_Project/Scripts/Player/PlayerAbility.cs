@@ -1,7 +1,5 @@
 using UnityEngine;
 
-// Новые штуки игрока сюда, а не новыми if в контроллере.
-// TryOverrideMovement = true, если этот кадр ходить уже не надо (карабканье и похожее).
 public abstract class PlayerAbility : MonoBehaviour
 {
     public PlayerController Player { get; private set; }
