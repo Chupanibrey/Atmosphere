@@ -365,7 +365,6 @@ public static class PlayerModelSetup
 
     static void ConfigureAir(Avatar avatar)
     {
-        // Прыжок уже тремя файлами. Старую нарезку одного Jumping.fbx не повторяем.
         if (AssetImporter.GetAtPath(JumpPath) != null
             && AssetImporter.GetAtPath(JumpAirPath) != null
             && AssetImporter.GetAtPath(JumpLandPath) != null
@@ -438,7 +437,7 @@ public static class PlayerModelSetup
         source.loopTime = loop;
         source.loopPose = loop;
         source.lockRootRotation = true;
-        // Дуга прыжка в root motion. Если её запечь в кости, камера на глазах улетит вверх.
+        // дуга прыжка лежит в root motion. если запереть высоту, она запечётся в кости и камера уедет вверх
         source.lockRootHeightY = false;
         source.lockRootPositionXZ = true;
         source.keepOriginalPositionY = false;
@@ -609,7 +608,6 @@ public static class PlayerModelSetup
 
     static void GroundAirClips()
     {
-        // Ещё раз нарезать Jump Start нельзя, отрыв уже отдельный клип.
         if (AssetImporter.GetAtPath(JumpPath) != null && AssetImporter.GetAtPath(FallPath) != null)
             return;
 
